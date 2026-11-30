@@ -229,7 +229,7 @@ Chrome、Edge、Firefox、Safari 导出的书签都是同一种 Netscape HTML，
 |---|---|---|---|
 | POST | `/api/share/{slug}` | 🟢 | body 为任意 UTF-8 文本（≤200KB）→ `{id, expires_at}`。项目须 `active` 且开启分享存储，否则 403；单 IP 每分钟 10 次（429）；单项目累计 50MB（507） |
 | GET | `/api/share/{slug}/{id}` | 🟢 | 原样返回写入的文本（`text/plain`，`Cache-Control: max-age=3600`，每次读 `hits+1`）；不存在/已过期 → 404 |
-| GET | `/api/projects/{slug}/shares` | 👤/🛡 | 列表 + 统计：`count` / `bytes` / `limit_bytes` / `hits` / `share_enabled` / `ttl_days` / `items`；`limit`（≤500）、`offset` |
+| GET | `/api/projects/{slug}/shares` | 👤/🛡 | 列表 + 统计：`count` / `bytes` / `limit_bytes` / `hits` / `share_enabled` / `ttl_days` / `share_hint` / `share_used_at` / `items`；`limit`（≤500）、`offset` |
 | GET | `/api/projects/{slug}/shares/export` | 👤/🛡 | 全量导出 JSON（带 `Content-Disposition`），迁移和排查用 |
 | DELETE | `/api/projects/{slug}/shares` | 👤/🛡 | 清空，返回 `{deleted}` |
 | DELETE | `/api/projects/{slug}/shares/{id}` | 👤/🛡 | 删单条 |
@@ -237,6 +237,14 @@ Chrome、Edge、Firefox、Safari 导出的书签都是同一种 Netscape HTML，
 开关在项目上：`PATCH /api/projects/{slug}` 的 `share_enabled`、`share_ttl_days`
 （天，`0` = 跟随项目一起回收）。项目被删/到期删除时分享数据一并删除，到期的由后台清理任务回收
 （与孤儿目录清理同一轮，约 30 分钟一次）。命令行用 `agentctl shares <slug>` 管理。
+
+项目详情与列表里还有两个**只读信号**，用于判断「这个项目到底用不用得上分享」：
+
+- `share_hint`：部署/覆盖时扫过项目里的 HTML/JS，出现 `/api/share` 就置 1（只升不降）；
+- `share_used_at`：第一次真的写进数据的毫秒时间戳（`0` = 还没人存过）。
+
+它们**只影响控制台显示什么**（抽屉里那块默认收起、列表只给这类项目摆入口），
+不参与鉴权、不影响任何接口的可用性。
 
 ## 访客侧
 
