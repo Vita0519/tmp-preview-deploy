@@ -63,6 +63,8 @@ with TestClient(app) as c:
     check("匿名管理 → 401/403", c.get("/api/projects/demo/shares").status_code in (401, 403))
     r = c.get("/api/projects/demo/shares", headers=H)
     check("列表", r.status_code == 200 and r.json()["count"] >= 1, r.text[:200])
+    check("列表带开关与有效期", r.json().get("share_enabled") is True and r.json().get("ttl_days") == 30,
+          r.text[:200])
     r = c.get("/api/projects/demo/shares/export", headers=H)
     check("导出", r.status_code == 200 and r.json()["items"][0]["data"], r.text[:200])
     r = c.get("/api/projects/demo", headers=H)

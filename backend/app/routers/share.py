@@ -128,7 +128,13 @@ def list_shares(slug: str, limit: int = 100, offset: int = 0, user: dict = Depen
             "WHERE project_id=? ORDER BY created_at DESC LIMIT ? OFFSET ?", (p["id"], limit, offset)
         ).fetchall()
         st = share_stats(conn, p["id"])
-    return {**st, "items": [dict(r) for r in rows]}
+    return {
+        **st,
+        "slug": slug,
+        "share_enabled": bool(p["share_enabled"]),
+        "ttl_days": p["share_ttl_days"],
+        "items": [dict(r) for r in rows],
+    }
 
 
 @router.get("/projects/{slug}/shares/export")
