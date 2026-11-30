@@ -1,6 +1,6 @@
 ---
 name: tmp-preview-agent
-description: 以「一个账号 = 一个 Agent = 一把 API Key」的身份，用脚本或命令行管理自托管临时预览站上的项目：部署目录/静态站、建外链、改可见性（门户/持链接/仅自己）、续期、打标签、批量清理、查访问量，以及管理员如何管成员、权限与主题插件（黑/白主题切换、从 GitHub 主题商店安装）。当用户说「把 dist 部署到预览站」「续期这个预览链接」「改成只有我能看」「这个预览站有哪些项目」「轮换 key」「加个成员」「批量删除过期项目」时使用。重点是权限边界与 Key 的一对一绑定。
+description: 以「一个账号 = 一个 Agent = 一把 API Key」的身份，用脚本或命令行管理自托管临时预览站上的项目：部署目录/静态站、建外链、改可见性（门户/持链接/仅自己）、续期、打标签、批量清理、查访问量、管项目里的分享数据（前端存进来的短 ID：开关/列清单/导出/清空），以及管理员如何管成员、权限与主题插件（黑/白主题切换、从 GitHub 主题商店安装）。当用户说「把 dist 部署到预览站」「续期这个预览链接」「改成只有我能看」「这个预览站有哪些项目」「轮换 key」「加个成员」「批量删除过期项目」「分享链接太长了」「清理这个项目的分享数据」时使用。重点是权限边界与 Key 的一对一绑定。
 ---
 
 # 以 Agent 身份管理预览站
@@ -20,6 +20,7 @@ description: 以「一个账号 = 一个 Agent = 一把 API Key」的身份，�
 skills/tmp-preview-agent/
 ├── SKILL.md              你正在读的这份
 ├── NOTICE                版权与署名要求（AGPL-3.0 §7(b)），单独拷走时别丢
+├── examples/pv-share.js  页面侧调用分享数据短 ID 的现成封装（可选，抄进站点即可）
 └── scripts/agentctl.py   真正的客户端：单文件、只用标准库、Python 3.10+ 免安装
 ```
 
@@ -27,7 +28,7 @@ skills/tmp-preview-agent/
 不用你代劳，也不需要 `pip install`：
 
 ```bash
-python scripts/agentctl.py --help        # 14 个命令全部可用
+python scripts/agentctl.py --help        # 15 个命令全部可用
 python scripts/agentctl.py selfcheck     # 用当前身份真跑一遍：建→探活→改私有→改回→续期→删除
 ```
 
@@ -42,9 +43,10 @@ python scripts/agentctl.py selfcheck     # 用当前身份真跑一遍：建→�
 | `link` | 只登记外链，不发文件 | `--url` `--title` `--ttl` `--collection` |
 | `ls` | 列项目（默认只看自己的） | `--status` `--visibility` `--collection` `--tag` `--q` `--sort` `--limit` |
 | `show` | 单个项目详情：文件清单、14 天访问、事件流水 | `<slug>` |
-| `set` | 改可见性 / 到期 / 标题 / 标签 / 下载 / 归属分组 | `--visibility` `--ttl` `--forever` `--tags` `--collection` `--no-collection` |
+| `set` | 改可见性 / 到期 / 标题 / 标签 / 下载 / 归属分组 / 分享存储开关 | `--visibility` `--ttl` `--forever` `--tags` `--collection` `--no-collection` `--share` `--no-share` `--share-ttl` |
 | `extend` | 只续期 | `<slug> <小时>` 或 `--forever` |
 | `rm` | 删项目（文件 + zip + 访问记录） | `<slug>` `--yes` |
+| `shares` | 项目里的分享数据：列表 / 导出 / 删单条 / 清空 | `<slug>` `--export` `--out` `--rm <id>` `--purge --yes` |
 | `bulk` | 批量改可见性 / 续期 / 删 | `--action` `--slugs` `--yes` |
 | `stats` | 访问趋势 | `--days` |
 | `members` | 成员管理（**需 admin**） | `list/create/set/rm/key`、`--role` `--label` `--rotate-key` |
@@ -394,6 +396,44 @@ DELETE /api/settings/themes/{id}                    # 卸载（内置不可卸�
   GitHub API 限额（未认证 60 次/小时）配 `THEME_GH_TOKEN`；
 - **这是站点级设置**：保存后所有访客立刻看到新主题，别在没被要求时乱动；
 - 卸载当前启用中的主题会自动切回 noir，主色回默认。
+
+### 11. 分享数据（短 ID）：页面存进来，分享链接只带 8 位
+
+花艺排版、名片、小测验这类「整份状态都在前端」的页面，把几十 KB 的 data URL 塞进
+`#` 后面，链接又长又容易在 IM 里被截断。开启分享存储后，页面把这段数据 POST 上来换一个
+**8 位 ID**，分享链接变成 `…/v/<slug>/#s=<id>`，一百来字节。
+
+```bash
+# CLI（项目所有者或管理员才能用）
+agentctl set <slug> --share --share-ttl 30    # 开启，数据 30 天后自动清；0 = 跟随项目
+agentctl shares <slug>                        # 列表：条数 / 占用 / 被读次数 / 每条明细
+agentctl shares <slug> --json                 # 给程序读
+agentctl shares <slug> --export --out d.json  # 导出（换机器、排查都好用）
+agentctl shares <slug> --rm <id>              # 删某一条
+agentctl shares <slug> --purge --yes          # 清空（已发出的短链接全部失效）
+agentctl set <slug> --no-share                # 关闭，前端再存就是 403
+
+# 页面侧（同源，无需鉴权）
+POST /api/share/<slug>       body = 任意 UTF-8 文本（JSON 自己序列化）→ {"id":"aB3xY9Kd","expires_at":...}
+GET  /api/share/<slug>/<id>  → 原始文本（text/plain，1 小时缓存，每次读 hits+1）
+```
+
+限额与失败码：
+
+| 情况 | 结果 |
+|---|---|
+| 项目没开 `share_enabled` / 已到期 | 403 |
+| 单条超过 200 KB | 413 |
+| 同一 IP 每分钟超过 10 次写入 | 429 |
+| 单项目累计超过 50 MB | 507 |
+| ID 不存在 / 已过期 | 404 |
+
+管理接口：`GET|DELETE /api/projects/<slug>/shares`、`GET .../shares/export`、
+`DELETE .../shares/<id>`，都只对项目所有者和管理员开放。项目被删或到期删除时分享数据一起删；
+`share_ttl_days` 到点的由后台清理任务回收。
+
+页面侧直接抄 `examples/pv-share.js`（`PVShare.save(slug, data)` / `PVShare.load(slug, id)`），
+序列化、错误码翻译、短链拼装都包好了。
 
 ## 四、错误码速查
 

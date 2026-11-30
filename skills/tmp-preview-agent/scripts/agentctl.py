@@ -94,7 +94,7 @@ def clamp_title(text: str) -> str:
     return "".join(out).rstrip(" 　-—_·,，.。:：;；|/\\")
 
 
-VERSION = "3.0"
+VERSION = "3.1"
 SKIP_DIRS = {
     ".git", "node_modules", ".venv", "__pycache__", ".idea", ".vscode",
     ".next", ".nuxt", ".cache", ".turbo", "coverage",
@@ -104,6 +104,8 @@ CONF_DIR = Path(os.environ.get("APPDATA") or Path.home() / ".config") / "tmp-pre
 CONF = CONF_DIR / "config.json"
 LOCAL_HOSTS = ("127.0.0.1", "localhost", "0.0.0.0", "::1")
 VISIBILITY = ("portal", "link", "private")
+OLD_SERVER_HINT = ("站点还没有分享接口（多半版本 < 2.10.0）。先在服务器升级："
+                   "docker compose pull && docker compose up -d")
 ROLE_DOES = {
     "viewer": "只能浏览门户，不能碰项目接口",
     "publisher": "能增删改自己名下的项目",
@@ -687,6 +689,12 @@ def cmd_set(args):
         body["allow_download"] = True
     if args.no_download:
         body["allow_download"] = False
+    if args.share:
+        body["share_enabled"] = True
+    if args.no_share:
+        body["share_enabled"] = False
+    if args.share_ttl is not None:
+        body["share_ttl_days"] = max(0, int(args.share_ttl))
     if getattr(args, "collection", None):
         body["collection_id"] = resolve_collection(url, token, args.collection)
     if getattr(args, "no_collection", False):
@@ -696,14 +704,25 @@ def cmd_set(args):
     code, d = call(url, f"/api/projects/{args.slug}", token, "PATCH", body=body)
     if code != 200:
         return emit(args, False, "set", error=f"修改失败 HTTP {code}：{d.get('detail') or ''}")
+    touched_share = "share_enabled" in body or "share_ttl_days" in body
+    if touched_share and "share_enabled" not in d:
+        # 老后端的 PATCH 会静默忽略不认识的字段，看起来「成功」其实什么都没改
+        return emit(args, False, "set", error=OLD_SERVER_HINT)
     payload = {"slug": d.get("slug"), "title": d.get("title"), "visibility": d.get("visibility"),
                "remaining": remaining(d), "tags": d.get("tags"),
-               "allow_download": d.get("allow_download"), "url": (d.get("urls") or {}).get("preview")}
-    return emit(args, True, "set", payload, human=[
+               "allow_download": d.get("allow_download"), "url": (d.get("urls") or {}).get("preview"),
+               "share_enabled": d.get("share_enabled"), "share_ttl_days": d.get("share_ttl_days")}
+    human = [
         f"✅ 已更新 {d.get('slug')}",
         f"   可见性：{d.get('visibility')} · 剩余：{payload['remaining']}",
         f"   标签：{', '.join(d.get('tags') or []) or '（空）'}",
-    ])
+    ]
+    if "share_enabled" in body or "share_ttl_days" in body:
+        ttl = d.get("share_ttl_days") or 0
+        human.append(
+            f"   分享存储：{'开启' if d.get('share_enabled') else '关闭'}"
+            f"{' · 有效期 ' + str(ttl) + ' 天' if ttl else ' · 跟随项目'}")
+    return emit(args, True, "set", payload, human=human)
 
 
 def cmd_extend(args):
@@ -738,6 +757,101 @@ def cmd_rm(args):
                 error="" if ok else "删除接口返回成功，但地址仍能打开，请检查存储残留",
                 human=[f"✅ 已删除 {args.slug}（访问校验：HTTP {gone}"
                        f"{'，链接已失效' if ok else '，⚠️ 仍可访问'}）"])
+
+
+def fmt_ms(ts) -> str:
+    """毫秒时间戳 → 本地「年-月-日 时:分」。"""
+    if not ts:
+        return "—"
+    return time.strftime("%Y-%m-%d %H:%M", time.localtime(int(ts) / 1000))
+
+
+def cmd_shares(args):
+    """查看 / 导出 / 删除项目的分享数据（前端存进来换短 ID 的那些）。"""
+    c = conn(args)
+    if not c:
+        return 2
+    url, token = c
+    base = f"/api/projects/{args.slug}/shares"
+
+    if args.rm:
+        code, r = call(url, f"{base}/{args.rm}", token, "DELETE")
+        if code != 200:
+            return emit(args, False, "shares", error=f"删除失败 {err_text(code, r)}")
+        return emit(args, True, "shares", {"slug": args.slug, "deleted": args.rm},
+                    human=[f"✅ 已删除 {args.slug} 的分享数据 {args.rm}"])
+
+    if args.purge:
+        if not args.yes and not getattr(args, "json", False):
+            return emit(args, False, "shares",
+                        error="清空后已发出的短链接全部失效，不可恢复；确认请加 --yes")
+        code, r = call(url, base, token, "DELETE")
+        if code != 200:
+            return emit(args, False, "shares", error=f"清空失败 {err_text(code, r)}")
+        n = r.get("deleted", 0)
+        return emit(args, True, "shares", {"slug": args.slug, "purged": n},
+                    human=[f"✅ 已清空 {args.slug} 的 {n} 条分享数据"])
+
+    if args.export:
+        code, r = call(url, f"{base}/export", token)
+        if code != 200:
+            return emit(args, False, "shares", error=f"导出失败 {err_text(code, r)}")
+        out = Path(args.out or f"{args.slug}-shares.json")
+        try:
+            out.parent.mkdir(parents=True, exist_ok=True)
+            out.write_text(json.dumps(r, ensure_ascii=False, indent=2), "utf-8")
+        except OSError as exc:
+            return emit(args, False, "shares", error=f"写文件失败：{exc}")
+        items = r.get("items") or []
+        return emit(args, True, "shares",
+                    {"slug": args.slug, "count": len(items), "file": str(out.resolve())},
+                    human=[f"✅ 已导出 {len(items)} 条到 {out.resolve()}"])
+
+    code, d = call(url, f"{base}?limit={args.limit}", token)
+    if code != 200:
+        return emit(args, False, "shares", error=f"读取失败 {err_text(code, d)}")
+    if "items" not in d or "count" not in d:
+        # 老站点上 /api/* 的未知路径会回整站 HTML 并且状态 200，别把这种响应当空列表
+        return emit(args, False, "shares", error=OLD_SERVER_HINT)
+    items = d.get("items") or []
+    payload = {
+        "slug": args.slug,
+        "enabled": d.get("share_enabled"),
+        "ttl_days": d.get("ttl_days"),
+        "count": d.get("count"),
+        "bytes": d.get("bytes"),
+        "limit_bytes": d.get("limit_bytes"),
+        "hits": d.get("hits"),
+        "items": [
+            {
+                "id": i.get("id"),
+                "size": i.get("size"),
+                "created_at": i.get("created_at"),
+                "expires_at": i.get("expires_at"),
+                "hits": i.get("hits"),
+            }
+            for i in items
+        ],
+    }
+    lines = [
+        f"分享数据：{args.slug}"
+        f"（{'已开启' if d.get('share_enabled') else '未开启'} · 有效期 "
+        f"{d.get('ttl_days') or '跟随项目'}{' 天' if d.get('ttl_days') else ''}）",
+        f"  {d.get('count')} 条 · {human_size(d.get('bytes'))} / {human_size(d.get('limit_bytes'))}"
+        f" · 被读取 {d.get('hits')} 次",
+    ]
+    for i in items:
+        exp = fmt_ms(i.get("expires_at")) if i.get("expires_at") else "不过期"
+        lines.append(
+            f"  {i.get('id')}  {human_size(i.get('size')):>8}  {fmt_ms(i.get('created_at'))}"
+            f"  到期 {exp}  {i.get('hits')} 次"
+        )
+    if not items:
+        lines.append("  （还没有存过数据）")
+    if not d.get("share_enabled"):
+        lines.append("  提示：这个项目没开分享存储，前端存数据会拿到 403；"
+                     "开启：agentctl set <slug> --share --share-ttl 30")
+    return emit(args, True, "shares", payload, human=lines)
 
 
 def cmd_bulk(args):
@@ -1104,6 +1218,10 @@ def build_parser():
     p.add_argument("--no-download", action="store_true")
     p.add_argument("--collection", help="挪到某个分组：id 或名字")
     p.add_argument("--no-collection", action="store_true", help="移出分组（回到未归类）")
+    p.add_argument("--share", action="store_true", help="开启分享存储（前端才能存短 ID）")
+    p.add_argument("--no-share", action="store_true", help="关闭分享存储")
+    p.add_argument("--share-ttl", type=float, metavar="DAYS",
+                   help="分享数据有效期（天），0 表示跟随项目一起回收")
     p.set_defaults(func=cmd_set)
 
     p = sub.add_parser("extend", parents=[common], help="延长存活时间")
@@ -1116,6 +1234,17 @@ def build_parser():
     p.add_argument("slug")
     p.add_argument("--yes", action="store_true")
     p.set_defaults(func=cmd_rm)
+
+    p = sub.add_parser("shares", parents=[common],
+                       help="项目的分享数据：列表 / 导出 / 删单条 / 清空")
+    p.add_argument("slug")
+    p.add_argument("--rm", metavar="ID", help="删掉某一条（8 位 ID）")
+    p.add_argument("--purge", action="store_true", help="清空该项目的全部分享数据")
+    p.add_argument("--export", action="store_true", help="导出为 JSON 文件")
+    p.add_argument("--out", help="导出路径（默认 <slug>-shares.json）")
+    p.add_argument("--limit", type=int, default=100, help="列表最多显示多少条（≤500）")
+    p.add_argument("--yes", action="store_true", help="--purge 时确认")
+    p.set_defaults(func=cmd_shares)
 
     p = sub.add_parser("bulk", parents=[common], help="批量操作")
     p.add_argument("--action", required=True,

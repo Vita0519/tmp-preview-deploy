@@ -161,6 +161,85 @@ async function toggleExpireAction() {
   await patch({ expire_action: next }, next === 'delete' ? '到期将删除文件' : '到期将保留文件')
 }
 
+// ---- 分享数据（短 ID）：页面把一段文本存过来换 8 位 ID，分享链接只带 ID ----
+const shareList = ref(null)
+const shareBusy = ref(false)
+const SHARE_TTL = [
+  { v: 0, label: '跟随项目' },
+  { v: 7, label: '7 天' },
+  { v: 30, label: '30 天' },
+  { v: 90, label: '90 天' },
+]
+const shareStats = computed(
+  () => detail.value?.shares || { count: 0, bytes: 0, hits: 0, limit_bytes: 0 }
+)
+
+async function toggleShare() {
+  const on = !detail.value.share_enabled
+  if (!(await patch({ share_enabled: on }, on ? '已开启分享存储' : '已关闭分享存储'))) return
+  if (!on) shareList.value = null
+}
+
+async function setShareTtl(v) {
+  await patch({ share_ttl_days: Number(v) || 0 }, '分享有效期已更新')
+}
+
+async function fetchShares() {
+  shareBusy.value = true
+  try {
+    const r = await api.get(`/api/projects/${props.slug}/shares`)
+    shareList.value = r.items || []
+    detail.value.shares = {
+      count: r.count,
+      bytes: r.bytes,
+      hits: r.hits,
+      limit_bytes: r.limit_bytes,
+    }
+  } catch (e) {
+    toast(e.message || '读取失败', 'err')
+  } finally {
+    shareBusy.value = false
+  }
+}
+
+function toggleShareList() {
+  if (shareList.value) shareList.value = null
+  else fetchShares()
+}
+
+async function dropShare(id) {
+  if (shareBusy.value) return
+  try {
+    await api.del(`/api/projects/${props.slug}/shares/${id}`)
+    await fetchShares()
+    toast('已删除这条分享数据')
+  } catch (e) {
+    toast(e.message || '删除失败', 'err')
+  }
+}
+
+async function purgeShares() {
+  const n = shareStats.value.count
+  const ok = await confirmAction({
+    title: '清空分享数据',
+    message: `「${detail.value.title}」下存了 ${n} 条分享数据，清空后已发出去的短链接会全部失效，操作不可撤销。`,
+    confirmText: '清空',
+    danger: true,
+  })
+  if (!ok) return
+  shareBusy.value = true
+  try {
+    await api.del(`/api/projects/${props.slug}/shares`)
+    shareList.value = []
+    detail.value.shares = { ...shareStats.value, count: 0, bytes: 0, hits: 0 }
+    toast('已清空')
+  } catch (e) {
+    toast(e.message || '清空失败', 'err')
+  } finally {
+    shareBusy.value = false
+  }
+}
+
 const tagFull = computed(() => (detail.value?.tags?.length || 0) >= store.tagRules.max_per_project)
 
 async function addTag() {
@@ -396,6 +475,83 @@ onMounted(async () => {
           <div class="dim" style="font-size: 10.5px; margin-top: 6px; line-height: 1.5">
             每个 ≤{{ store.tagRules.max_len }} 字，只能用{{ allowedText }}；没有空格，全角自动转半角
           </div>
+        </div>
+
+        <div class="section">
+          <h4>
+            分享数据
+            <span class="dim" style="font-weight: 500; text-transform: none; letter-spacing: 0">
+              {{ detail.share_enabled ? '已开启' : '已关闭' }}
+            </span>
+          </h4>
+          <div class="dim" style="font-size: 11px; line-height: 1.6">
+            页面把一段文本存到服务端换一个 8 位 ID，分享链接只带 ID —— 链接从几十 KB 缩到一百来字节。
+          </div>
+          <div style="display: flex; gap: 6px; margin-top: 8px; flex-wrap: wrap; align-items: center">
+            <button class="btn sm" :disabled="busy" @click="toggleShare">
+              {{ detail.share_enabled ? '关闭分享存储' : '开启分享存储' }}
+            </button>
+            <select
+              v-if="detail.share_enabled"
+              class="field"
+              style="height: 26px; font-size: 12px; width: auto"
+              :value="String(detail.share_ttl_days || 0)"
+              :disabled="busy"
+              title="存进来的数据多久后自动清掉"
+              @change="setShareTtl($event.target.value)"
+            >
+              <option v-for="o in SHARE_TTL" :key="o.v" :value="String(o.v)">有效期 {{ o.label }}</option>
+            </select>
+          </div>
+
+          <template v-if="detail.share_enabled">
+            <dl class="kv" style="margin-top: 10px">
+              <dt>条数</dt>
+              <dd class="num">{{ shareStats.count }}</dd>
+              <dt>占用</dt>
+              <dd class="num">
+                {{ fmtBytes(shareStats.bytes) }}
+                <span class="dim">/ {{ fmtBytes(shareStats.limit_bytes) }}</span>
+              </dd>
+              <dt>读取</dt>
+              <dd class="num">{{ shareStats.hits }} 次</dd>
+            </dl>
+            <div style="display: flex; gap: 10px; margin-top: 8px; flex-wrap: wrap; align-items: center">
+              <button class="linkbtn" :disabled="shareBusy" @click="toggleShareList">
+                {{ shareList ? '收起列表' : '查看最近记录' }}
+              </button>
+              <a
+                class="linkbtn"
+                :href="`/api/projects/${slug}/shares/export`"
+                download
+                @click.stop
+              >导出 JSON</a>
+              <button class="linkbtn" :disabled="shareBusy || !shareStats.count" @click="purgeShares">
+                清空
+              </button>
+            </div>
+            <div v-if="shareList" class="filelist" style="max-height: 200px">
+              <div v-for="s in shareList" :key="s.id">
+                <span class="mono truncate" style="flex: 1 1 auto; min-width: 0">{{ s.id }}</span>
+                <span class="dim num" style="flex: 0 0 54px; text-align: right">{{ fmtBytes(s.size) }}</span>
+                <span
+                  class="dim"
+                  style="flex: 0 0 52px; text-align: center; white-space: nowrap"
+                  :title="s.expires_at ? `到期 ${fmtDate(s.expires_at)}` : '随项目一起回收'"
+                >
+                  {{ s.expires_at ? fmtDate(s.expires_at).slice(5, 10) : '不过期' }}
+                </span>
+                <span class="dim num" style="flex: 0 0 46px; text-align: right">{{ s.hits }} 次</span>
+                <button
+                  class="dlbtn"
+                  style="border: 0; background: none; cursor: pointer; font-size: 13px"
+                  :title="`删除 ${s.id}`"
+                  @click="dropShare(s.id)"
+                >×</button>
+              </div>
+              <div v-if="!shareList.length" class="dim">还没有存过数据</div>
+            </div>
+          </template>
         </div>
 
         <div class="section">

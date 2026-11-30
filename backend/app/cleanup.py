@@ -24,6 +24,7 @@ def sweep() -> dict:
             storage.remove_project_files(r["slug"])
             views.reset(r["id"])
             with db() as conn:
+                conn.execute("DELETE FROM shares WHERE project_id=?", (r["id"],))
                 conn.execute("DELETE FROM projects WHERE id=?", (r["id"],))
                 tagspec.prune_orphans(conn)  # 项目被删，它独有的标签一并回收
             log_event("expire_delete", None, r["id"], r["slug"], slug=r["slug"], title=r["title"])
@@ -34,6 +35,17 @@ def sweep() -> dict:
             log_event("expire_block", None, r["id"], r["slug"], slug=r["slug"], title=r["title"])
             blocked += 1
     return {"blocked": blocked, "purged": purged}
+
+
+def sweep_shares() -> int:
+    """清掉过期的分享数据，以及项目已不存在的孤儿分享。"""
+    now = int(time.time() * 1000)
+    with db() as conn:
+        n = conn.execute(
+            "DELETE FROM shares WHERE (expires_at IS NOT NULL AND expires_at<=?) "
+            "OR project_id NOT IN (SELECT id FROM projects)", (now,)
+        ).rowcount
+    return n
 
 
 def sweep_orphans(grace_seconds: int = 600) -> int:
@@ -86,6 +98,9 @@ async def sweep_loop(stop: asyncio.Event) -> None:
                 gone = sweep_orphans()
                 if gone:
                     print(f"[orphan] 清理无主目录 {gone} 个", flush=True)
+                shares_gone = sweep_shares()
+                if shares_gone:
+                    print(f"[share] 清理过期/孤儿分享 {shares_gone} 条", flush=True)
                 pruned = prune_events()
                 if pruned:
                     print(f"[events] 清理过期日志 {pruned} 条", flush=True)

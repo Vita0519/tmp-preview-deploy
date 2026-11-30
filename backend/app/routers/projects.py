@@ -341,8 +341,6 @@ def get_project(slug: str, request: Request, user: dict = Depends(current_user))
     item["daily_views"] = daily
     item["events"] = events
     item["tag_count"] = counts["c"]
-    item["share_enabled"] = bool(row["share_enabled"])
-    item["share_ttl_days"] = row["share_ttl_days"]
     item["shares"] = shares
     return item
 

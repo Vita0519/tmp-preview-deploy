@@ -300,6 +300,25 @@ def _add_project_cols(conn) -> None:
         conn.execute("CREATE INDEX IF NOT EXISTS idx_projects_coll ON projects(collection_id)")
     except sqlite3.OperationalError as exc:
         print(f"[migrate] 跳过 idx_projects_coll：{exc}", flush=True)
+    # 分享数据短 ID（routers/share.py）：默认关闭，按项目开；ttl_days=0 表示跟随项目不单独过期
+    for col, ddl in (
+        ("share_enabled", "INTEGER NOT NULL DEFAULT 0"),
+        ("share_ttl_days", "INTEGER NOT NULL DEFAULT 0"),
+    ):
+        if col not in have:
+            try:
+                conn.execute(f"ALTER TABLE projects ADD COLUMN {col} {ddl}")
+            except sqlite3.OperationalError as exc:
+                print(f"[migrate] 跳过 projects.{col}：{exc}", flush=True)
+    # 不挂外键：删项目时由 projects.py / cleanup.py 显式删，老库也不用重建表
+    conn.execute(
+        "CREATE TABLE IF NOT EXISTS shares ("
+        " id TEXT PRIMARY KEY, project_id INTEGER NOT NULL, data TEXT NOT NULL,"
+        " size INTEGER NOT NULL, ip TEXT NOT NULL DEFAULT '', created_at INTEGER NOT NULL,"
+        " expires_at INTEGER, hits INTEGER NOT NULL DEFAULT 0)"
+    )
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_shares_project ON shares(project_id, created_at)")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_shares_expire ON shares(expires_at)")
 
 
 def _add_user_key_cols(conn) -> None:
