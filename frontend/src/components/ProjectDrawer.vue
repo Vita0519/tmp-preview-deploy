@@ -11,6 +11,8 @@ import Sparkline from './Sparkline.vue'
 const props = defineProps({
   slug: { type: String, required: true },
   now: { type: Number, default: Date.now() },
+  // 从列表上的「分享数据」按钮进来时直接展开，省一次点击
+  focusShare: { type: Boolean, default: false },
 })
 const emit = defineEmits(['close', 'changed'])
 
@@ -51,7 +53,15 @@ const previewUrl = computed(() =>
 async function load() {
   loading.value = true
   try {
-    detail.value = await api.get(`/api/projects/${props.slug}`)
+    const d = await api.get(`/api/projects/${props.slug}`)
+    detail.value = d
+    // 已开启、存过数据、或从列表点进来 → 直接摊开；其余留一行
+    shareOpen.value = !!(
+      props.focusShare ||
+      d.share_enabled ||
+      d.share_used_at ||
+      (d.shares?.count || 0) > 0
+    )
   } catch (e) {
     toast(e.message || '读取失败', 'err')
     emit('close')
@@ -173,6 +183,21 @@ const SHARE_TTL = [
 const shareStats = computed(
   () => detail.value?.shares || { count: 0, bytes: 0, hits: 0, limit_bytes: 0 }
 )
+// 绝大多数项目页面根本不调 /api/share，区块默认收成一行，别占抽屉半屏
+const shareOpen = ref(false)
+// 页面里调过接口，或者真存过东西 —— 才值得主动展开
+const shareTouched = computed(
+  () => !!(detail.value?.share_hint || detail.value?.share_used_at || shareStats.value.count)
+)
+const shareLine = computed(() => {
+  const d = detail.value
+  if (!d) return ''
+  if (d.share_enabled) {
+    const s = shareStats.value
+    return s.count ? `已开启 · ${s.count} 条 · ${fmtBytes(s.bytes)}` : '已开启 · 还没有数据'
+  }
+  return shareTouched.value ? '未启用（页面里调了 /api/share）' : '未启用（页面调用 /api/share 才需要）'
+})
 
 async function toggleShare() {
   const on = !detail.value.share_enabled
@@ -478,79 +503,94 @@ onMounted(async () => {
         </div>
 
         <div class="section">
-          <h4>
-            分享数据
-            <span class="dim" style="font-weight: 500; text-transform: none; letter-spacing: 0">
-              {{ detail.share_enabled ? '已开启' : '已关闭' }}
-            </span>
-          </h4>
-          <div class="dim" style="font-size: 11px; line-height: 1.6">
-            页面把一段文本存到服务端换一个 8 位 ID，分享链接只带 ID —— 链接从几十 KB 缩到一百来字节。
-          </div>
-          <div style="display: flex; gap: 6px; margin-top: 8px; flex-wrap: wrap; align-items: center">
-            <button class="btn sm" :disabled="busy" @click="toggleShare">
-              {{ detail.share_enabled ? '关闭分享存储' : '开启分享存储' }}
-            </button>
-            <select
-              v-if="detail.share_enabled"
-              class="field"
-              style="height: 26px; font-size: 12px; width: auto"
-              :value="String(detail.share_ttl_days || 0)"
-              :disabled="busy"
-              title="存进来的数据多久后自动清掉"
-              @change="setShareTtl($event.target.value)"
+          <div style="display: flex; align-items: baseline; gap: 10px; justify-content: space-between">
+            <h4 style="margin: 0; text-transform: none; letter-spacing: 0; font-size: 11.5px">
+              分享数据
+              <span class="dim" style="font-weight: 500">{{ shareLine }}</span>
+            </h4>
+            <button
+              class="linkbtn dim"
+              style="font-size: 11px; white-space: nowrap"
+              @click="shareOpen = !shareOpen"
             >
-              <option v-for="o in SHARE_TTL" :key="o.v" :value="String(o.v)">有效期 {{ o.label }}</option>
-            </select>
+              {{ shareOpen ? '收起' : '展开' }}
+            </button>
           </div>
 
-          <template v-if="detail.share_enabled">
-            <dl class="kv" style="margin-top: 10px">
-              <dt>条数</dt>
-              <dd class="num">{{ shareStats.count }}</dd>
-              <dt>占用</dt>
-              <dd class="num">
-                {{ fmtBytes(shareStats.bytes) }}
-                <span class="dim">/ {{ fmtBytes(shareStats.limit_bytes) }}</span>
-              </dd>
-              <dt>读取</dt>
-              <dd class="num">{{ shareStats.hits }} 次</dd>
-            </dl>
-            <div style="display: flex; gap: 10px; margin-top: 8px; flex-wrap: wrap; align-items: center">
-              <button class="linkbtn" :disabled="shareBusy" @click="toggleShareList">
-                {{ shareList ? '收起列表' : '查看最近记录' }}
-              </button>
-              <a
-                class="linkbtn"
-                :href="`/api/projects/${slug}/shares/export`"
-                download
-                @click.stop
-              >导出 JSON</a>
-              <button class="linkbtn" :disabled="shareBusy || !shareStats.count" @click="purgeShares">
-                清空
-              </button>
+          <template v-if="shareOpen">
+            <div class="dim" style="font-size: 11px; line-height: 1.6; margin-top: 8px">
+              页面把一段文本存到服务端换一个 8 位 ID，分享链接只带 ID —— 链接从几十 KB 缩到一百来字节。
             </div>
-            <div v-if="shareList" class="filelist" style="max-height: 200px">
-              <div v-for="s in shareList" :key="s.id">
-                <span class="mono truncate" style="flex: 1 1 auto; min-width: 0">{{ s.id }}</span>
-                <span class="dim num" style="flex: 0 0 54px; text-align: right">{{ fmtBytes(s.size) }}</span>
-                <span
-                  class="dim"
-                  style="flex: 0 0 52px; text-align: center; white-space: nowrap"
-                  :title="s.expires_at ? `到期 ${fmtDate(s.expires_at)}` : '随项目一起回收'"
-                >
-                  {{ s.expires_at ? fmtDate(s.expires_at).slice(5, 10) : '不过期' }}
-                </span>
-                <span class="dim num" style="flex: 0 0 46px; text-align: right">{{ s.hits }} 次</span>
-                <button
-                  class="dlbtn"
-                  style="border: 0; background: none; cursor: pointer; font-size: 13px"
-                  :title="`删除 ${s.id}`"
-                  @click="dropShare(s.id)"
-                >×</button>
+            <div style="display: flex; gap: 6px; margin-top: 8px; flex-wrap: wrap; align-items: center">
+              <button class="btn sm" :disabled="busy" @click="toggleShare">
+                {{ detail.share_enabled ? '关闭分享存储' : '开启分享存储' }}
+              </button>
+              <select
+                v-if="detail.share_enabled"
+                class="field"
+                style="height: 26px; font-size: 12px; width: auto"
+                :value="String(detail.share_ttl_days || 0)"
+                :disabled="busy"
+                title="存进来的数据多久后自动清掉"
+                @change="setShareTtl($event.target.value)"
+              >
+                <option v-for="o in SHARE_TTL" :key="o.v" :value="String(o.v)">有效期 {{ o.label }}</option>
+              </select>
+              <span
+                v-if="!detail.share_enabled && detail.share_hint"
+                class="dim"
+                style="font-size: 10.5px"
+              >页面里已经在调 /api/share，开会话才存得进去</span>
+            </div>
+
+            <template v-if="detail.share_enabled">
+              <dl class="kv" style="margin-top: 10px">
+                <dt>条数</dt>
+                <dd class="num">{{ shareStats.count }}</dd>
+                <dt>占用</dt>
+                <dd class="num">
+                  {{ fmtBytes(shareStats.bytes) }}
+                  <span class="dim">/ {{ fmtBytes(shareStats.limit_bytes) }}</span>
+                </dd>
+                <dt>读取</dt>
+                <dd class="num">{{ shareStats.hits }} 次</dd>
+              </dl>
+              <div style="display: flex; gap: 10px; margin-top: 8px; flex-wrap: wrap; align-items: center">
+                <button class="linkbtn" :disabled="shareBusy" @click="toggleShareList">
+                  {{ shareList ? '收起列表' : '查看最近记录' }}
+                </button>
+                <a
+                  class="linkbtn"
+                  :href="`/api/projects/${slug}/shares/export`"
+                  download
+                  @click.stop
+                >导出 JSON</a>
+                <button class="linkbtn" :disabled="shareBusy || !shareStats.count" @click="purgeShares">
+                  清空
+                </button>
               </div>
-              <div v-if="!shareList.length" class="dim">还没有存过数据</div>
-            </div>
+              <div v-if="shareList" class="filelist" style="max-height: 200px">
+                <div v-for="s in shareList" :key="s.id">
+                  <span class="mono truncate" style="flex: 1 1 auto; min-width: 0">{{ s.id }}</span>
+                  <span class="dim num" style="flex: 0 0 54px; text-align: right">{{ fmtBytes(s.size) }}</span>
+                  <span
+                    class="dim"
+                    style="flex: 0 0 52px; text-align: center; white-space: nowrap"
+                    :title="s.expires_at ? `到期 ${fmtDate(s.expires_at)}` : '随项目一起回收'"
+                  >
+                    {{ s.expires_at ? fmtDate(s.expires_at).slice(5, 10) : '不过期' }}
+                  </span>
+                  <span class="dim num" style="flex: 0 0 46px; text-align: right">{{ s.hits }} 次</span>
+                  <button
+                    class="dlbtn"
+                    style="border: 0; background: none; cursor: pointer; font-size: 13px"
+                    :title="`删除 ${s.id}`"
+                    @click="dropShare(s.id)"
+                  >×</button>
+                </div>
+                <div v-if="!shareList.length" class="dim">还没有存过数据</div>
+              </div>
+            </template>
           </template>
         </div>
 

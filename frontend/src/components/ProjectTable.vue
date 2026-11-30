@@ -143,6 +143,11 @@ function copyLink(p) {
                     <Icon name="trash" :size="14" />到期删除
                   </span>
                   <span v-if="!p.permanent && p.expired" class="badge danger">已到期</span>
+                  <span
+                    v-if="p.share_enabled"
+                    class="badge"
+                    title="页面把分享内容存在本服务，链接只带 8 位 ID"
+                  >短链</span>
                 </div>
                 <div class="pslug truncate">
                   /{{ p.slug }}/<span v-if="p.tags?.length" class="dim"> · {{ p.tags.join(' · ') }}</span>
@@ -201,6 +206,16 @@ function copyLink(p) {
 
           <td class="cell-num col-ops" @click.stop>
             <div class="rowactions">
+              <!-- 只有页面真调了 /api/share（或已经存过东西）才摆这个入口，其余项目不占位置 -->
+              <button
+                v-if="p.share_hint || p.share_used_at || p.share_enabled"
+                class="btn sm icon"
+                :style="p.share_enabled ? 'color: var(--brand)' : ''"
+                :title="p.share_enabled ? '分享数据 · 已开启' : '分享数据 · 未启用'"
+                @click="emit('action', { type: 'share', item: p })"
+              >
+                <Icon name="layers" :size="16" />
+              </button>
               <button class="btn sm icon" title="复制链接" @click="copyLink(p)">
                 <Icon name="copy" :size="16" />
               </button>

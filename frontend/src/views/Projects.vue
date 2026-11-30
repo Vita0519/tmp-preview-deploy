@@ -52,6 +52,7 @@ const loading = ref(false)
 const err = ref('')
 const selected = ref([])
 const openSlug = ref('')
+const focusShare = ref(false)
 const uploadOpen = ref(false)
 const importOpen = ref(false)
 const colTree = ref({ items: [], unassigned: 0, total: 0, owners: [] })
@@ -369,6 +370,21 @@ function onCreated(d) {
 function onAction({ type, item }) {
   if (type === 'copied') toast(`已复制 ${item.slug} 的链接`)
   if (type === 'copy-failed') toast('复制失败，请手动复制', 'err')
+  // 列表上的「分享数据」：打开抽屉并直接摊开那一块
+  if (type === 'share') {
+    focusShare.value = true
+    openSlug.value = item.slug
+  }
+}
+
+function openProject(p) {
+  focusShare.value = false
+  openSlug.value = p.slug
+}
+
+function closeDrawer() {
+  openSlug.value = ''
+  focusShare.value = false
 }
 
 function onDrawerChanged() {
@@ -577,7 +593,7 @@ onBeforeUnmount(() => {
       :now="now"
       :selected="selected"
       @sort="onSort"
-      @open="(p) => (openSlug = p.slug)"
+      @open="openProject"
       @toggle="toggleSelect"
       @toggle-all="toggleAll"
       @action="onAction"
@@ -642,7 +658,8 @@ onBeforeUnmount(() => {
     :key="openSlug"
     :slug="openSlug"
     :now="now"
-    @close="openSlug = ''"
+    :focus-share="focusShare"
+    @close="closeDrawer"
     @changed="onDrawerChanged"
   />
 

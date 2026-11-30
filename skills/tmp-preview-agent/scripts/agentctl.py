@@ -94,7 +94,7 @@ def clamp_title(text: str) -> str:
     return "".join(out).rstrip(" 　-—_·,，.。:：;；|/\\")
 
 
-VERSION = "3.1"
+VERSION = "3.1.1"
 SKIP_DIRS = {
     ".git", "node_modules", ".venv", "__pycache__", ".idea", ".vscode",
     ".next", ".nuxt", ".cache", ".turbo", "coverage",
@@ -817,6 +817,8 @@ def cmd_shares(args):
     payload = {
         "slug": args.slug,
         "enabled": d.get("share_enabled"),
+        "hint": d.get("share_hint"),
+        "used_at": d.get("share_used_at"),
         "ttl_days": d.get("ttl_days"),
         "count": d.get("count"),
         "bytes": d.get("bytes"),
@@ -849,8 +851,12 @@ def cmd_shares(args):
     if not items:
         lines.append("  （还没有存过数据）")
     if not d.get("share_enabled"):
-        lines.append("  提示：这个项目没开分享存储，前端存数据会拿到 403；"
-                     "开启：agentctl set <slug> --share --share-ttl 30")
+        # 页面里调了接口却没开开关，是「忘了开」还是「根本不需要」，看这一句就知道
+        if d.get("share_hint"):
+            lines.append("  提示：这个项目的页面里在调 /api/share，但开关没开，前端存数据会拿到 403；"
+                         "开启：agentctl set <slug> --share --share-ttl 30")
+        else:
+            lines.append("  提示：这个项目没开分享存储（页面大概率没调 /api/share，不需要开）")
     return emit(args, True, "shares", payload, human=lines)
 
 
