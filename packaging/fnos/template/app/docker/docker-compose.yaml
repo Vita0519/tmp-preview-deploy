@@ -5,7 +5,7 @@ services:
     # 优先用已推送的镜像；拉不动时可在 NAS 上用 build_image.sh 构建同名镜像
     # 跟 :latest 走，由下方 watchtower 每天凌晨自动拉新版并重启；
     # 应用中心显示的版本号是安装包版本，实际运行版本以控制台「设置 → 关于」为准
-    image: ghcr.io/vita0519/tmp-preview:latest
+    image: ghcr.io/vita0519/tmp-preview:${IMAGE_TAG:-latest}
     container_name: tmp-preview-fnos
     restart: unless-stopped
     labels:

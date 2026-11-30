@@ -35,17 +35,18 @@ def main() -> int:
     ctext = re.sub(r'(image: ghcr\.io/vita0519/tmp-preview:)\d[\d.]*', rf'\g<1>{ver}', ctext)
     comp.write_text(ctext, encoding='utf-8')
 
-    # 根 compose 的镜像 tag
+    # 根 compose 的镜像 tag：默认值仍是具体版本时才跟着走；
+    # 已经改成 ${IMAGE_TAG:-latest}（跟最新）就保持不动，交给 .env 决定
     rcomp = ROOT / 'docker-compose.yml'
     rtext = rcomp.read_text(encoding='utf-8')
     rtext = re.sub(r'(image: ghcr\.io/vita0519/tmp-preview:)\$\{IMAGE_TAG:-[\d.]+\}',
                    rf'\g<1>${{IMAGE_TAG:-{ver}}}', rtext)
     rcomp.write_text(rtext, encoding='utf-8')
 
-    # .env.example 的默认镜像版本
+    # .env.example 的默认镜像版本：同样是 latest 就不动
     env = ROOT / '.env.example'
     etext = env.read_text(encoding='utf-8')
-    etext = re.sub(r'^IMAGE_TAG=.*$', f'IMAGE_TAG={ver}', etext, flags=re.M)
+    etext = re.sub(r'^IMAGE_TAG=(?!latest\s*$).*$', f'IMAGE_TAG={ver}', etext, flags=re.M)
     env.write_text(etext, encoding='utf-8')
 
     # CI 默认 tag
