@@ -8,7 +8,7 @@ from pathlib import Path
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import JSONResponse
 
-from .. import collections as colls, config, defaults, namerule, storage, tagspec, views
+from .. import collections as colls, config, defaults, namerule, sharehint, storage, tagspec, views
 from ..db import db, get_setting, log_event, set_tags, tag_cap, tx
 from ..security import current_user, now_ms, publisher_user
 from ..serializers import PROJECT_SELECT, project_dict
@@ -500,6 +500,10 @@ async def upload_project(request: Request, user: dict = Depends(current_user)):
         set_tags(conn, pid, tags)
 
     log_event("upload" if not existing else "replace", user["id"], pid, f"{slug} {file_count} files")
+    # 页面里调了 /api/share 才需要在控制台摆分享入口；扫到就打标，扫不到不动
+    if kind != "link" and sharehint.scan_project(slug):
+        with db() as conn:
+            conn.execute("UPDATE projects SET share_hint=1 WHERE id=? AND share_hint=0", (pid,))
     with db() as conn:
         row = conn.execute(PROJECT_SELECT + " WHERE p.id=?", (pid,)).fetchone()
         tag_list = [x["name"] for x in conn.execute(

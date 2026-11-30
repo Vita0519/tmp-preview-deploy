@@ -304,6 +304,9 @@ def _add_project_cols(conn) -> None:
     for col, ddl in (
         ("share_enabled", "INTEGER NOT NULL DEFAULT 0"),
         ("share_ttl_days", "INTEGER NOT NULL DEFAULT 0"),
+        # 页面里调了 /api/share（部署时扫出来的），以及第一次真写入的时间：控制台据此决定显示什么
+        ("share_hint", "INTEGER NOT NULL DEFAULT 0"),
+        ("share_used_at", "INTEGER"),
     ):
         if col not in have:
             try:

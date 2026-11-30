@@ -44,8 +44,8 @@ def _rate_ok(ip: str) -> bool:
 
 def _project(conn, slug: str):
     return conn.execute(
-        "SELECT id, slug, title, owner_id, status, share_enabled, share_ttl_days "
-        "FROM projects WHERE slug=?", (slug,)
+        "SELECT id, slug, title, owner_id, status, share_enabled, share_ttl_days, "
+        "share_hint, share_used_at FROM projects WHERE slug=?", (slug,)
     ).fetchone()
 
 
@@ -87,6 +87,11 @@ async def save_share(slug: str, request: Request):
                 continue
         else:
             raise HTTPException(500, "ID 生成失败")
+        # 真有人写进来过 —— 比「扫描命中」更硬的信号，控制台据此把入口展开
+        conn.execute(
+            "UPDATE projects SET share_hint=1, share_used_at=ifnull(share_used_at, ?) WHERE id=?",
+            (now, p["id"]),
+        )
     return {"id": sid, "expires_at": exp}
 
 
@@ -133,6 +138,9 @@ def list_shares(slug: str, limit: int = 100, offset: int = 0, user: dict = Depen
         "slug": slug,
         "share_enabled": bool(p["share_enabled"]),
         "ttl_days": p["share_ttl_days"],
+        # 页面有没有在调 /api/share：没开但调了，就是「差一个开关」
+        "share_hint": bool(p["share_hint"]),
+        "share_used_at": p["share_used_at"] or 0,
         "items": [dict(r) for r in rows],
     }
 

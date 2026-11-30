@@ -1,0 +1,120 @@
+"""接入信号自测：部署时扫 /api/share 打标 + 首次写入记时间。
+
+用法: .venv/Scripts/python tests/check_sharehint.py
+"""
+import os
+import sys
+import tempfile
+from pathlib import Path
+
+tmp = tempfile.mkdtemp(prefix="pv-hint-")
+os.environ["DATA_DIR"] = tmp
+os.environ["ADMIN_PASSWORD"] = "test-pass-123"
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "backend"))
+
+from fastapi.testclient import TestClient  # noqa: E402
+
+from app import sharehint, storage  # noqa: E402
+from app.db import db  # noqa: E402
+from app.main import app  # noqa: E402
+
+OK, BAD = [], []
+
+
+def check(name, cond, extra=""):
+    (OK if cond else BAD).append(name)
+    print(("  ✓ " if cond else "  ✗ ") + name + ("" if cond else f"  → {extra}"))
+
+
+def write(slug, rel, text):
+    p = storage.project_dir(slug) / rel
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(text, encoding="utf-8")
+    return p
+
+
+# ---------- 纯函数 ----------
+print("[scan_text]")
+check("命中 /api/share", sharehint.scan_text("fetch('/api/share/demo')") is True)
+check("大小写不敏感", sharehint.scan_text("FETCH('/API/SHARE/x')") is True)
+check("拼接成两段的不算（靠首次写入兜底）", sharehint.scan_text("const u='/api/'+'share/'+slug") is False)
+check("没调接口不算", sharehint.scan_text("<h1>花艺</h1>") is False)
+check("子串命中（宁可多显示，报错只是少个开关）", sharehint.scan_text("/api/shares") is True)
+
+# ---------- 目录扫描 ----------
+print("[scan_project]")
+write("hit", "index.html", "<script>fetch('/api/share/hit')</script>")
+check("入口 HTML 命中", sharehint.scan_project("hit") is True)
+
+write("miss", "index.html", "<h1>纯静态</h1>")
+write("miss", "app.js", "console.log(1)")
+check("普通站点不命中", sharehint.scan_project("miss") is False)
+
+write("dep", "index.html", "<h1>干净</h1>")
+write("dep", "node_modules/lib/api.js", "fetch('/api/share/dep')")
+check("node_modules 不算", sharehint.scan_project("dep") is False)
+
+write("bg", "index.html", "<h1>干净</h1>")
+write("bg", "bgdata/chunk.js", "fetch('/api/share/bg')")
+check("bgdata 不算", sharehint.scan_project("bg") is False)
+
+write("css", "index.html", "<h1>干净</h1>")
+write("css", "style.css", "/* /api/share */")
+check("样式表不算", sharehint.scan_project("css") is False)
+
+check("项目不存在 → False", sharehint.scan_project("nope-nope") is False)
+
+# ---------- 部署时打标 ----------
+print("[上传打标]")
+with TestClient(app) as c:
+    with db() as conn:
+        key = conn.execute("SELECT api_key FROM users WHERE role='admin'").fetchone()["api_key"]
+    H = {"Authorization": f"Bearer {key}", "X-API-Key": key}
+
+    def upload(slug, body):
+        return c.post(
+            "/api/projects",
+            data={"slug": slug, "title": slug},
+            files={"files": ("index.html", body, "text/html")},
+            headers=H,
+        )
+
+    r = upload("flower", b"<script>fetch('/api/share/flower')</script>")
+    check("上传成功", r.status_code == 200, r.text[:200])
+    d = r.json()
+    check("响应带 share_hint", d.get("share_hint") is True, d.get("share_hint"))
+    check("还没写 → share_used_at 为 0", d.get("share_used_at") == 0, d.get("share_used_at"))
+    check("识别到但没开开关", d.get("share_enabled") is False, d.get("share_enabled"))
+
+    r = upload("plain", b"<h1>static</h1>")
+    check("纯静态不打标", r.json().get("share_hint") is False, r.json().get("share_hint"))
+
+    # ---------- 首次写入置 used_at ----------
+    print("[首次写入]")
+    c.patch("/api/projects/flower", json={"share_enabled": True}, headers=H)
+    r = c.post("/api/share/flower", content=b'{"a":1}')
+    check("写入 200", r.status_code == 200, r.text[:200])
+    d = c.get("/api/projects/flower", headers=H).json()
+    used1 = d.get("share_used_at") or 0
+    check("写入后 share_used_at 有值", used1 > 0, used1)
+
+    c.post("/api/share/flower", content=b'{"a":2}')
+    d = c.get("/api/projects/flower", headers=H).json()
+    check("第二次写入不改时间", d.get("share_used_at") == used1, (used1, d.get("share_used_at")))
+
+    # 管理端列表也要带上这两个信号，CLI 靠它提示「差一个开关」
+    r = c.get("/api/projects/flower/shares", headers=H).json()
+    check("列表带 hint", r.get("share_hint") is True, r.get("share_hint"))
+    check("列表带 used_at", (r.get("share_used_at") or 0) > 0, r.get("share_used_at"))
+
+    # 没打标但真写了 → 自动补标
+    print("[写入兜底打标]")
+    upload("blind", "<h1>自己拼字符串</h1>".encode())
+    c.patch("/api/projects/blind", json={"share_enabled": True}, headers=H)
+    c.post("/api/share/blind", content=b"x")
+    d = c.get("/api/projects/blind", headers=H).json()
+    check("扫不到但写了 → hint 补上", d.get("share_hint") is True, d.get("share_hint"))
+    check("并记下时间", (d.get("share_used_at") or 0) > 0, d.get("share_used_at"))
+
+print(f"\n通过 {len(OK)}，失败 {len(BAD)}")
+sys.exit(1 if BAD else 0)
