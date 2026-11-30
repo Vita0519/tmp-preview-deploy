@@ -3,7 +3,8 @@
 只用来回答「这个项目到底会不会用分享存储」，给控制台决定要不要把入口摆出来；
 **不参与任何鉴权或服务判断** —— 扫错最多是界面上少显示一个开关，不会让功能失效。
 
-HTML 里贴在 `<pre>` / `<code>` / 注释里的地址不算：那是文档在讲接口，不是页面在调它。
+HTML 只看「真会执行」的地方——`<script>` 里的内容、标签属性值（`src` / `onclick` / `data-*` 之类）。
+页面上摆在正文里的字不算：讲接口的文档、说明文字、`<pre>` / `<code>` / 注释里贴的示例，都不是页面在调它。
 """
 import os
 import re
@@ -28,12 +29,29 @@ _STRIP_IN_HTML = (
     re.compile(r"<!--.*?-->", re.S),
 )
 
+# 剩下的部分只认两类「会执行」的内容：
+#   1) <script>...</script> 的正文（内联脚本；外链 JS 由 scan_project 另外按后缀扫）
+#   2) 标签里的属性值（src / action / onclick / data-endpoint …，正则不挑属性名，凡引号里的都算）
+# 正文段落里提到路径的那些字一律不看 —— 那是在讲接口，不是在调接口。
+_SCRIPT_RE = re.compile(r"<script\b[^>]*>(.*?)</script\s*>", re.I | re.S)
+_TAG_RE = re.compile(r"<[a-zA-Z][^>]*>", re.S)
+_QUOTED_RE = re.compile(r'"([^"]*)"|\'([^\']*)\'')
+
+
+def _executable_text(text: str) -> str:
+    """从 HTML 里抽出会被执行的那些片段，拼成一段字符串。"""
+    parts = [m.group(1) for m in _SCRIPT_RE.finditer(text)]
+    for tag in _TAG_RE.findall(text):
+        for m in _QUOTED_RE.finditer(tag):
+            parts.append(m.group(1) or m.group(2) or "")
+    return "\n".join(parts)
+
 
 def scan_html(text: str) -> bool:
-    """HTML：剥掉代码块与注释后，再找 /api/share。"""
+    """HTML：剥掉代码块与注释，再只在脚本/属性里找 /api/share。"""
     for pat in _STRIP_IN_HTML:
         text = pat.sub(" ", text)
-    return NEEDLE in text.encode("utf-8", "ignore").lower()
+    return NEEDLE in _executable_text(text).encode("utf-8", "ignore").lower()
 
 
 def scan_text(text: str) -> bool:

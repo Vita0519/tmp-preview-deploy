@@ -41,7 +41,7 @@ check("拼接成两段的不算（靠首次写入兜底）", sharehint.scan_text
 check("没调接口不算", sharehint.scan_text("<h1>花艺</h1>") is False)
 check("子串命中（宁可多显示，报错只是少个开关）", sharehint.scan_text("/api/shares") is True)
 
-print("[scan_html：贴示例不算调接口]")
+print("[scan_html：贴示例/正文提到都不算调接口]")
 check("代码块里的不算",
       sharehint.scan_html("<p>调用方式</p><pre><code>fetch('/api/share/demo')</code></pre>") is False)
 check("行内代码不算",
@@ -49,12 +49,26 @@ check("行内代码不算",
 check("HTML 注释不算", sharehint.scan_html("<!-- 别调 /api/share/x --><h1>hi</h1>") is False)
 check("代码块 + 注释都有，仍不算",
       sharehint.scan_html("<pre>/api/share/a</pre><!-- /api/share/b --><p>x</p>") is False)
+check("正文提到路径不算（<p> 里）",
+      sharehint.scan_html("<p>页面调用 /api/share 才需要开开关</p>") is False)
+check("正文提到路径不算（引用块里，share-case 那种）",
+      sharehint.scan_html("<blockquote><p>未启用（页面调用 /api/share 才需要）</p></blockquote>") is False)
+check("正文里带英文引号、但不在标签里也不算",
+      sharehint.scan_html('<p>参数写作 "/api/share"</p>') is False)
+check("标题/链接文字里的不算",
+      sharehint.scan_html('<h3><a href="/v/doc">接入 /api/share 的方法</a></h3>') is False)
 check("真的写在脚本里 → 算",
       sharehint.scan_html("<pre>/api/share/a</pre><script>fetch('/api/share/b')</script>") is True)
+check("脚本用双引号也算",
+      sharehint.scan_html('<SCRIPT type="module">fetch("/api/share/x")</SCRIPT>') is True)
+check("写在标签属性里 → 算",
+      sharehint.scan_html('<div data-endpoint="/api/share/demo">x</div>') is True)
+check("写在 onclick 里 → 算",
+      sharehint.scan_html("<button onclick=\"fetch('/api/share/x')\">存</button>") is True)
 check("带属性的 pre/code 也能剥",
       sharehint.scan_html('<pre class="x" data-lang="js"><code class="y">/api/share/z</code></pre>') is False)
-check("没闭合的 pre 保守放行（宁可多显示）",
-      sharehint.scan_html("<pre>fetch('/api/share/z')") is True)
+check("没闭合的 pre 里那段字不再当执行（只是少个开关）",
+      sharehint.scan_html("<pre>fetch('/api/share/z')") is False)
 
 # ---------- 目录扫描 ----------
 print("[scan_project]")
@@ -85,6 +99,15 @@ check("讲接口的文档页不算（这就是 share-case 那种页）", sharehi
 write("doc2", "index.html", "<pre>/api/share/a</pre>")
 write("doc2", "app.js", "fetch('/api/share/doc2')")
 check("页面里的脚本照旧命中", sharehint.scan_project("doc2") is True)
+
+# share-case 的真实形态：整篇讲接口，正文里反复出现路径，但页面自己不调
+write("doc3", "index.html",
+      "<h1>分享短链案例</h1>"
+      "<p>接口：<code>POST /api/share/&lt;slug&gt;</code></p>"
+      '<blockquote><p>控制台按信号显示：其余项目收成一行「未启用（页面调用 /api/share 才需要）」。</p></blockquote>'
+      "<table><tr><td>GET /api/share/{slug}/{id}</td></tr></table>")
+write("doc3", "assets/index-abc.js", "(function(){console.log('style only')})()")
+check("整篇讲接口的文档页不算（正文提到路径也不算）", sharehint.scan_project("doc3") is False)
 
 check("项目不存在 → False", sharehint.scan_project("nope-nope") is False)
 
