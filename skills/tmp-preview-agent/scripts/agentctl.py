@@ -851,12 +851,17 @@ def cmd_shares(args):
     if not items:
         lines.append("  （还没有存过数据）")
     if not d.get("share_enabled"):
-        # 页面里调了接口却没开开关，是「忘了开」还是「根本不需要」，看这一句就知道
-        if d.get("share_hint"):
+        # 页面里调了接口却没开开关，是「忘了开」还是「根本不需要」，看这一句就知道；
+        # 老站点不返回 share_hint（None）时别替用户下结论
+        hint = d.get("share_hint")
+        if hint:
             lines.append("  提示：这个项目的页面里在调 /api/share，但开关没开，前端存数据会拿到 403；"
                          "开启：agentctl set <slug> --share --share-ttl 30")
+        elif hint is False:
+            lines.append("  提示：这个项目没开分享存储（页面没调 /api/share，不需要开）")
         else:
-            lines.append("  提示：这个项目没开分享存储（页面大概率没调 /api/share，不需要开）")
+            lines.append("  提示：这个项目没开分享存储，前端存数据会拿到 403；"
+                         "开启：agentctl set <slug> --share --share-ttl 30")
     return emit(args, True, "shares", payload, human=lines)
 
 
