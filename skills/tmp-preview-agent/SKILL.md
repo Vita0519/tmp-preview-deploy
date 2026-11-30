@@ -439,6 +439,10 @@ GET  /api/share/<slug>/<id>  → 原始文本（text/plain，1 小时缓存，�
 页面侧直接抄 `examples/pv-share.js`（`PVShare.save(slug, data)` / `PVShare.load(slug, id)`），
 序列化、错误码翻译、短链拼装都包好了。
 
+要照着现成项目走一遍（判断该不该用 → 六步 SOP → 页面侧代码 → 失败兜底 → 踩过的坑），
+看在线案例：<https://pre.allfather.top/v/share-case>（源文件 `docs/share-case-flority.md`）。
+给别人解释这个能力时，直接把这条链接发过去比自己复述省事。
+
 ## 四、错误码速查
 
 | 状态码 | 含义 | 处理 |
