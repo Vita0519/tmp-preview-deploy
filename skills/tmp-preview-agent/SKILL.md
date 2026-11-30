@@ -38,7 +38,7 @@ python scripts/agentctl.py selfcheck     # 用当前身份真跑一遍：建→�
 |---|---|---|
 | `login` | 账号密码或已有 Key 换成本地凭据（0600 落盘） | `--url` `--username` `--password` / `--api-key` |
 | `whoami` | 我是谁、什么角色、能干什么 | — |
-| `health` | 站点是否活着 + Key 是否还有效 | — |
+| `health` | 站点是否活着 + Key 是否还有效 + **本地 CLI 与站点版本是否一致** | — |
 | `deploy` | 上传目录，**传完自动探活** | `--slug` `--title` `--ttl` `--visibility` `--collection` `--zip` `--no-verify` |
 | `link` | 只登记外链，不发文件 | `--url` `--title` `--ttl` `--collection` |
 | `ls` | 列项目（默认只看自己的） | `--status` `--visibility` `--collection` `--tag` `--q` `--sort` `--limit` |
@@ -52,6 +52,23 @@ python scripts/agentctl.py selfcheck     # 用当前身份真跑一遍：建→�
 | `members` | 成员管理（**需 admin**） | `list/create/set/rm/key`、`--role` `--label` `--rotate-key` |
 | `collections` | 分组：列表 / 新建 / 删除 | `ls`(默认) `add --name [--parent]` `rm <id或名字> [--with-projects]` |
 | `selfcheck` | 自检，别信文档，信这个 | — |
+
+**先确认版本对不对，再怀疑别的**
+
+这套 skill 是「装在哪就用哪」的一份纯拷贝，没有自动更新：站点升级了、skill 目录还是旧的，
+症状往往是「命令不存在」「字段莫名缺失」「参数被忽略」——很容易误判成服务端坏了。
+
+所以动手前跑一次 `health`（或 `selfcheck`），它会顺便报出版本落差：
+
+```
+站点：https://preview.example.com  v3.1.2  在线 245 个项目
+⚠️  本地 CLI v3.1.0 落后于站点 v3.1.2：先同步 skill 副本（仓库 scripts/sync_skill.py，
+   或按 LOCAL-NOTES.md 手工覆盖），否则新命令/新字段可能用不了
+```
+
+- `version_drift` 有四种值：`same` / `cli_older`（CLI 旧，**最常见**）/ `cli_newer`（站点旧）/ `unknown`；
+- `--json` 里直接有 `cli_version` 与 `version_drift`，不用再单独跑 `--version`；
+- 反方向（站点比 CLI 旧）CLI 本来就会识别：旧后端对未知 `/api/*` 会回整站 HTML + 200，按响应体判定并提示升级。
 
 **输出契约（给上游程序读）**
 

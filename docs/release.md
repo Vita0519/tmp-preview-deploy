@@ -26,6 +26,17 @@ python scripts/release.py 2.0.1
 5. 打包 `tmp-preview.fpk`（版本号已同步）
 6. 创建 Release，挂上 `tmp-preview.fpk`、`docker-compose.yml`、`.env.example`
 
+**发完版还有一步（脚本不代劳）：把本机已装的 skill 副本同步过去**
+
+```bash
+python scripts/sync_skill.py --check    # 先看差哪些文件（有差异退出码 2）
+python scripts/sync_skill.py            # 覆盖；旧版自动进 <target>/.history/<时间>/
+```
+
+skill 是「装在哪就用哪」的纯拷贝，不在插件市场、没有自动更新；不同步的话，
+作者本机（或任何装了它的机器）用的还是旧 CLI，跑起来才会发现「命令不存在 / 字段缺失」。
+`agentctl health` 会直接报出这种落差（`version_drift: cli_older`）。
+
 参数：
 
 ```bash
@@ -58,6 +69,8 @@ CI 没触发时，可在 Actions 页面手动 `Run workflow`（会读仓库里�
       `skills/tmp-preview-agent/scripts/agentctl.py` 的 `VERSION` 版本一致
       （`sync_version.py` 负责，别手改；`py .../agentctl.py --version` 应等于本次版本）
 - [ ] CI 绿色，`ghcr.io/vita0519/tmp-preview:X.Y.Z` 可拉取
+- [ ] **本机 skill 副本已同步**（`python scripts/sync_skill.py --check` 返回 0；
+      `agentctl --version` 与本次版本一致）
 - [ ] fpk 包内 `manifest` 的 `version` 与本次一致，`desc`/`maintainer` 未回退
 - [ ] Release 附件含 `tmp-preview.fpk`
 - [ ] README 的安装说明没有写死过期版本号（fpk 用 `releases/latest/download/...`）
