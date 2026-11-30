@@ -10,10 +10,22 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 
 
+CLI = ROOT / 'skills' / 'tmp-preview-agent' / 'scripts' / 'agentctl.py'
+VERSION_LINE = re.compile(r'^VERSION = "\d+\.\d+\.\d+"$', re.M)
+
+
 def main() -> int:
     ver = (ROOT / 'VERSION').read_text(encoding='utf-8').strip()
     if not re.fullmatch(r'\d+\.\d+\.\d+', ver):
         print(f'VERSION 内容不合法: {ver!r}', file=sys.stderr)
+        return 1
+
+    # 先把「可能找不到的东西」全验一遍再动手写，免得改了一半才退出、
+    # 留下一堆半同步的文件让人自己收拾
+    ctl = CLI.read_text(encoding='utf-8')
+    if len(VERSION_LINE.findall(ctl)) != 1:
+        print(f'{CLI.relative_to(ROOT)} 里没找到唯一的 `VERSION = "x.y.z"` 行，'
+              f'版本号没同步：检查是不是被改过格式', file=sys.stderr)
         return 1
 
     # 前端 package.json
@@ -56,7 +68,11 @@ def main() -> int:
     wtext = re.sub(r"inputs\.tag \|\| '\d+\.\d+\.\d+'", f"inputs.tag || '{ver}'", wtext)
     wf.write_text(wtext, encoding='utf-8')
 
-    print(f'已同步版本 {ver}：package.json / manifest / compose x2 / workflow')
+    # 技能包自带的 CLI：`agentctl --version` 读的是这个常量，长期靠发版时手改，
+    # 漏一次就会出现「CLI 报 3.1.1、站点是 3.1.2」这种对不上的情况（开头已验过能匹配）
+    CLI.write_text(VERSION_LINE.sub(f'VERSION = "{ver}"', ctl, count=1), encoding='utf-8')
+
+    print(f'已同步版本 {ver}：package.json / manifest / compose x2 / workflow / agentctl.py')
     return 0
 
 
