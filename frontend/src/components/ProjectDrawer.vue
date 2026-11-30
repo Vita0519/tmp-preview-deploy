@@ -112,6 +112,22 @@ async function saveTitle() {
   if (await patch({ title: t }, '项目名已更新')) cancelRename()
 }
 
+// ---- 项目介绍：门户卡片只有两行，这里既能写，也能核对 agent 写没写 ----
+const DESC_MAX = 80
+const editingDesc = ref(false)
+const descDraft = ref('')
+function startEditDesc() {
+  descDraft.value = detail.value?.description || ''
+  editingDesc.value = true
+}
+function cancelEditDesc() {
+  editingDesc.value = false
+}
+async function saveDesc() {
+  const t = descDraft.value.trim().slice(0, DESC_MAX)
+  if (await patch({ description: t }, t ? '介绍已更新' : '已清空介绍')) editingDesc.value = false
+}
+
 function extend(hours) {
   if (hours === null) return patch({ permanent: true }, '已设为永久')
   return patch({ hours, revive: true }, `已延长 ${hoursLabel(hours)}`)
@@ -294,6 +310,35 @@ onMounted(async () => {
       </div>
 
       <div class="drawer-body">
+        <div class="section">
+          <h4>项目介绍</h4>
+          <template v-if="!editingDesc">
+            <p v-if="detail.description" class="desctext">{{ detail.description }}</p>
+            <p v-else class="descempty">还没写介绍 —— 门户卡片上只有标题，访客看不出这是什么</p>
+            <button class="linkbtn" @click="startEditDesc">
+              {{ detail.description ? '修改介绍' : '补一句介绍' }}
+            </button>
+          </template>
+          <template v-else>
+            <textarea
+              v-model="descDraft"
+              class="input descinput"
+              rows="2"
+              :maxlength="DESC_MAX"
+              placeholder="是什么 · 给谁看 · 现在什么状态（≤80 字）"
+              @keydown.esc.stop.prevent="cancelEditDesc"
+            />
+            <div class="descfoot">
+              <span class="counter">{{ descDraft.length }} / {{ DESC_MAX }}</span>
+              <span style="flex: 1" />
+              <button class="btn sm" :disabled="busy" @click="cancelEditDesc">取消</button>
+              <button class="btn sm primary" :disabled="busy" @click="saveDesc">
+                {{ busy ? '保存中…' : '保存' }}
+              </button>
+            </div>
+          </template>
+        </div>
+
         <div class="panel" style="padding: 13px 14px; box-shadow: none; background: var(--surface-2)">
           <div style="display: flex; align-items: baseline; justify-content: space-between">
             <span class="muted" style="font-size: 11.5px">剩余时间</span>

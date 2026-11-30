@@ -1138,3 +1138,9 @@ tr:hover .rowactions, tr:focus-within .rowactions { opacity: 1; }
   background: var(--bg-deep); color: var(--ink-2); padding: 10px 12px;
   border: 1px solid var(--line); border-radius: 8px; font-size: 12px; line-height: 1.6; white-space: pre-wrap;
 }
+
+/* ---------------- 抽屉里的项目介绍 ---------------- */
+.desctext { margin: 0 0 6px; font-size: 12.5px; line-height: 1.6; color: var(--ink-2); }
+.descempty { margin: 0 0 6px; font-size: 12px; color: var(--ink-4); }
+.descinput { width: 100%; height: auto; min-height: 56px; padding: 7px 9px; line-height: 1.55; resize: vertical; }
+.descfoot { display: flex; align-items: center; gap: 6px; margin-top: 7px; }
