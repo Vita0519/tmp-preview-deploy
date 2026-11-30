@@ -33,6 +33,9 @@ def project_dict(row, origin: str = "", tags: list[str] | None = None) -> dict:
     collection = None
     if "collection_name" in keys and row["collection_id"]:
         collection = {"id": row["collection_id"], "name": row["collection_name"] or "未命名"}
+    # 分享存储的两个开关：老查询语句没 select 这两列时按关闭处理，不至于炸接口
+    share_on = bool(row["share_enabled"]) if "share_enabled" in keys else False
+    share_ttl = int(row["share_ttl_days"] or 0) if "share_ttl_days" in keys else 0
     return {
         "id": row["id"],
         "slug": slug,
@@ -61,6 +64,8 @@ def project_dict(row, origin: str = "", tags: list[str] | None = None) -> dict:
         "last_viewed_at": row["last_viewed_at"],
         "tags": tags or [],
         "collection": collection,
+        "share_enabled": share_on,
+        "share_ttl_days": share_ttl,
         "urls": {
             "preview": f"{origin}/v/{slug}",
             "raw": f"{origin}/p/{slug}/",
