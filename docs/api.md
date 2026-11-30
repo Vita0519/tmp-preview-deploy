@@ -246,6 +246,9 @@ Chrome、Edge、Firefox、Safari 导出的书签都是同一种 Netscape HTML，
 它们**只影响控制台显示什么**（抽屉里那块默认收起、列表只给这类项目摆入口），
 不参与鉴权、不影响任何接口的可用性。
 
+**完整落地案例**（花艺排版站，含页面侧代码、SOP、失败兜底与踩坑）：
+[share-case-flority.md](share-case-flority.md)。
+
 ## 访客侧
 
 | 方法 | 路径 | 权限 | 说明 |
