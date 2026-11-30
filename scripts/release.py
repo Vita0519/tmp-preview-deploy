@@ -154,7 +154,18 @@ def main() -> int:
     (ROOT / "VERSION").write_text(ver + "\n", encoding="utf-8")
     run([sys.executable, "scripts/sync_version.py"])
     run(["git", "add", "VERSION", "frontend/package.json", "docker-compose.yml", ".env.example",
-         "packaging/fnos/template", ".github/workflows"])
+         "packaging/fnos/template", ".github/workflows",
+         # sync_version 现在也会改技能包里的 CLI 版本号，不加进提交就会「同步了但没打上 tag」
+         "skills/tmp-preview-agent/scripts/agentctl.py"])
+    # 同步完还有文件「改了但没进这次提交」，说明 sync_version 动了别的东西、清单里漏了它，
+    # tag 会打在残缺的提交上。只认工作区那一侧（porcelain 的第 2 列），
+    # 上一步 add 进去的暂存改动不算；未跟踪的临时产物也不算。
+    left = [
+        line for line in run(["git", "status", "--porcelain", "--untracked-files=no"]).splitlines()
+        if len(line) > 1 and line[1] in "MD"
+    ]
+    if left:
+        raise SystemExit("同步版本后还有文件没进提交，tag 会缺东西：\n" + "\n".join(left))
     run(["git", "commit", "-m", f"chore(release): {tag}"])
     run(["git", "tag", "-a", tag, "-m", f"{tag}"])
     run(["git", "push", target, "main:main"], env=target_env)
