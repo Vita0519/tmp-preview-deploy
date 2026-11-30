@@ -41,6 +41,21 @@ check("拼接成两段的不算（靠首次写入兜底）", sharehint.scan_text
 check("没调接口不算", sharehint.scan_text("<h1>花艺</h1>") is False)
 check("子串命中（宁可多显示，报错只是少个开关）", sharehint.scan_text("/api/shares") is True)
 
+print("[scan_html：贴示例不算调接口]")
+check("代码块里的不算",
+      sharehint.scan_html("<p>调用方式</p><pre><code>fetch('/api/share/demo')</code></pre>") is False)
+check("行内代码不算",
+      sharehint.scan_html("<p>接口是 <code>/api/share/&lt;slug&gt;</code></p>") is False)
+check("HTML 注释不算", sharehint.scan_html("<!-- 别调 /api/share/x --><h1>hi</h1>") is False)
+check("代码块 + 注释都有，仍不算",
+      sharehint.scan_html("<pre>/api/share/a</pre><!-- /api/share/b --><p>x</p>") is False)
+check("真的写在脚本里 → 算",
+      sharehint.scan_html("<pre>/api/share/a</pre><script>fetch('/api/share/b')</script>") is True)
+check("带属性的 pre/code 也能剥",
+      sharehint.scan_html('<pre class="x" data-lang="js"><code class="y">/api/share/z</code></pre>') is False)
+check("没闭合的 pre 保守放行（宁可多显示）",
+      sharehint.scan_html("<pre>fetch('/api/share/z')") is True)
+
 # ---------- 目录扫描 ----------
 print("[scan_project]")
 write("hit", "index.html", "<script>fetch('/api/share/hit')</script>")
@@ -61,6 +76,15 @@ check("bgdata 不算", sharehint.scan_project("bg") is False)
 write("css", "index.html", "<h1>干净</h1>")
 write("css", "style.css", "/* /api/share */")
 check("样式表不算", sharehint.scan_project("css") is False)
+
+write("doc", "index.html",
+      "<h1>接口文档</h1><pre><code>POST /api/share/&lt;slug&gt;</code></pre>"
+      "<p>命令行：<code>agentctl shares demo</code></p><!-- /api/share/demo -->")
+check("讲接口的文档页不算（这就是 share-case 那种页）", sharehint.scan_project("doc") is False)
+
+write("doc2", "index.html", "<pre>/api/share/a</pre>")
+write("doc2", "app.js", "fetch('/api/share/doc2')")
+check("页面里的脚本照旧命中", sharehint.scan_project("doc2") is True)
 
 check("项目不存在 → False", sharehint.scan_project("nope-nope") is False)
 

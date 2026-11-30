@@ -433,7 +433,8 @@ GET  /api/share/<slug>/<id>  → 原始文本（text/plain，1 小时缓存，�
 `share_ttl_days` 到点的由后台清理任务回收。
 
 要不要开这个开关，不用猜：部署时会扫一遍项目的 HTML/JS，页面里出现 `/api/share` 就记一个
-`share_hint`；第一次真的写进数据时再记 `share_used_at`。控制台只给这两类项目摆开分享入口，
+`share_hint`（HTML 里贴在 `<pre>`/`<code>`/注释中的不算，那是文档在讲接口）；
+第一次真的写进数据时再记 `share_used_at`。控制台只给这两类项目摆开分享入口，
 其余项目在抽屉里收成一行。CLI 里 `agentctl shares <slug>` 也会直接告诉你属于哪种情况。
 
 页面侧直接抄 `examples/pv-share.js`（`PVShare.save(slug, data)` / `PVShare.load(slug, id)`），
