@@ -111,6 +111,46 @@ ROLE_DOES = {
     "publisher": "能增删改自己名下的项目",
     "admin": "能管理全部项目、成员与设置",
 }
+# 本地 CLI 落后/超前时给的话术。落后最常见：站点升级了，skill 目录还是旧的
+SYNC_HINT = "先同步 skill 副本（仓库 scripts/sync_skill.py，或按 LOCAL-NOTES.md 手工覆盖）"
+
+
+def _ver_tuple(raw):
+    """'3.1.2' / 'v3.1.2-rc1' → (3, 1, 2)；解析不出来返回 None（不猜）。"""
+    parts = str(raw or "").strip().lstrip("vV").split("-")[0].split(".")
+    nums = []
+    for p in parts[:3]:
+        m = re.match(r"^\d+$", p.strip())
+        if not m:
+            return None
+        nums.append(int(p))
+    return tuple(nums + [0] * (3 - len(nums))) if nums else None
+
+
+def version_drift(site_version):
+    """本地 CLI 与站点版本的落差：same / cli_older / cli_newer / unknown。
+
+    不额外发请求——`health` 本来就从 `/api/meta` 拿到了站点版本，顺手比一下就行。
+    """
+    mine, theirs = _ver_tuple(VERSION), _ver_tuple(site_version)
+    if not mine or not theirs:
+        return "unknown"
+    if mine == theirs:
+        return "same"
+    return "cli_older" if mine < theirs else "cli_newer"
+
+
+def drift_line(drift, site_version):
+    """人读模式的一行提示；版本一致时返回空串（不占屏）。"""
+    if drift == "cli_older":
+        return (f"⚠️  本地 CLI v{VERSION} 落后于站点 v{site_version}：{SYNC_HINT}"
+                f"，否则新命令/新字段可能用不了")
+    if drift == "cli_newer":
+        return (f"⚠️  本地 CLI v{VERSION} 比站点 v{site_version} 新：站点太旧，"
+                f"部分命令会失败，先升级站点再跑")
+    if drift == "unknown":
+        return f"版本：CLI v{VERSION} / 站点 {site_version or '未知'}（有一边不是 x.y.z，没法比）"
+    return ""
 
 
 # --------------------------------------------------------------------------- #
@@ -406,9 +446,13 @@ def cmd_health(args):
     if code != 200:
         return emit(args, False, "health", error=err_text(code, meta))
     code2, me = call(url, "/api/auth/me", token)
+    drift = version_drift(meta.get("version"))
     payload = {
         "url": url,
         "version": meta.get("version"),
+        # 本地 CLI 自己的版本也跟着报，省得再去跑一次 --version；两边一比就知道该不该同步
+        "cli_version": VERSION,
+        "version_drift": drift,
         "site_title": meta.get("site_title"),
         "online": meta.get("online"),
         "public_portal": meta.get("public_portal"),
@@ -416,12 +460,16 @@ def cmd_health(args):
         "auth": "ok" if code2 == 200 else f"fail:{code2}",
         "role": (me.get("user") or {}).get("role") if code2 == 200 else None,
     }
-    return emit(args, code2 == 200, "health", payload, human=[
+    human = [
         f"站点：{url}  v{meta.get('version')}  在线 {meta.get('online')} 个项目",
         f"默认寿命：{meta.get('ttl_defaults')}",
         f"我的 Key：{'有效' if code2 == 200 else '无效（' + str(code2) + '）'}"
         + (f" · 角色 {payload['role']}" if code2 == 200 else ""),
-    ])
+    ]
+    tip = drift_line(drift, meta.get("version"))
+    if tip:
+        human.insert(1, tip)
+    return emit(args, code2 == 200, "health", payload, human=human)
 
 
 # --------------------------------------------------------------------------- #
@@ -1079,10 +1127,22 @@ def cmd_selfcheck(args):
         code, me = call(url, "/api/auth/me", token)
         role = (me.get("user") or {}).get("role") if code == 200 else None
         step("读取身份", code == 200, f"{code} {me.get('detail') or ''}")
+
+        # 版本对不对是「自检」该回答的第一个问题：CLI 落后于站点时，
+        # 后面那些「命令不存在 / 字段缺」的失败都很容易被误当成服务端坏了
+        code_v, meta_v = call(url, "/api/meta")
+        site_v = (meta_v or {}).get("version") if code_v == 200 else None
+        drift = version_drift(site_v)
+        if drift == "same":
+            log(f"  版本：CLI v{VERSION} = 站点 v{site_v}")
+        else:
+            log("  " + (drift_line(drift, site_v) or f"版本：CLI v{VERSION} / 站点 {site_v}"))
         if role == "viewer":
             log("  角色是 viewer，只能读，跳过写操作检查")
             return emit(args, True, "selfcheck",
-                        {"role": role, "steps": steps, "note": "viewer 无写权限，属预期"},
+                        {"role": role, "steps": steps, "cli_version": VERSION,
+                         "site_version": site_v, "version_drift": drift,
+                         "note": "viewer 无写权限，属预期"},
                         human=[f"自检结论：viewer 只能读，不能增删改（符合设计）"])
 
         (tmp / "index.html").write_text(
@@ -1129,7 +1189,8 @@ def cmd_selfcheck(args):
 
         ok = all(s["ok"] for s in steps)
         return emit(args, ok, "selfcheck",
-                    {"role": role, "slug": slug, "steps": steps, "all_ok": ok},
+                    {"role": role, "slug": slug, "steps": steps, "all_ok": ok,
+                     "cli_version": VERSION, "site_version": site_v, "version_drift": drift},
                     human=[f"\n自检结论：{'全部通过 ✅' if ok else '存在失败项 ❌'}（角色 {role}）"])
     except Exception as exc:  # noqa: BLE001
         return emit(args, False, "selfcheck", {"steps": steps}, error=str(exc))
