@@ -120,7 +120,8 @@ def main() -> int:
     shutil.copytree(ROOT / 'backend', src / 'backend',
                     ignore=shutil.ignore_patterns('__pycache__', '*.pyc'))
     shutil.copytree(ROOT / 'frontend' / 'dist', src / 'frontend' / 'dist')
-    for name in ('LICENSE', 'NOTICE'):
+    # Dockerfile 里 COPY LICENSE NOTICE VERSION /app/，三个都得在，少一个本地构建就失败
+    for name in ('LICENSE', 'NOTICE', 'VERSION'):
         if (ROOT / name).exists():
             shutil.copy2(ROOT / name, src / name)
     # 示例主题插件随包分发（设置 → 主题商店 → 装示例插件用）
