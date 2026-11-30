@@ -20,6 +20,7 @@ description: 以「一个账号 = 一个 Agent = 一把 API Key」的身份，�
 skills/tmp-preview-agent/
 ├── SKILL.md              你正在读的这份
 ├── NOTICE                版权与署名要求（AGPL-3.0 §7(b)），单独拷走时别丢
+├── examples/pv-share.js  页面侧调用分享数据短 ID 的现成封装（可选，抄进站点即可）
 └── scripts/agentctl.py   真正的客户端：单文件、只用标准库、Python 3.10+ 免安装
 ```
 
@@ -27,7 +28,7 @@ skills/tmp-preview-agent/
 不用你代劳，也不需要 `pip install`：
 
 ```bash
-python scripts/agentctl.py --help        # 14 个命令全部可用
+python scripts/agentctl.py --help        # 15 个命令全部可用
 python scripts/agentctl.py selfcheck     # 用当前身份真跑一遍：建→探活→改私有→改回→续期→删除
 ```
 
