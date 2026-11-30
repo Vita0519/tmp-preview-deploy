@@ -104,6 +104,8 @@ CONF_DIR = Path(os.environ.get("APPDATA") or Path.home() / ".config") / "tmp-pre
 CONF = CONF_DIR / "config.json"
 LOCAL_HOSTS = ("127.0.0.1", "localhost", "0.0.0.0", "::1")
 VISIBILITY = ("portal", "link", "private")
+OLD_SERVER_HINT = ("站点还没有分享接口（多半版本 < 2.10.0）。先在服务器升级："
+                   "docker compose pull && docker compose up -d")
 ROLE_DOES = {
     "viewer": "只能浏览门户，不能碰项目接口",
     "publisher": "能增删改自己名下的项目",
@@ -702,6 +704,10 @@ def cmd_set(args):
     code, d = call(url, f"/api/projects/{args.slug}", token, "PATCH", body=body)
     if code != 200:
         return emit(args, False, "set", error=f"修改失败 HTTP {code}：{d.get('detail') or ''}")
+    touched_share = "share_enabled" in body or "share_ttl_days" in body
+    if touched_share and "share_enabled" not in d:
+        # 老后端的 PATCH 会静默忽略不认识的字段，看起来「成功」其实什么都没改
+        return emit(args, False, "set", error=OLD_SERVER_HINT)
     payload = {"slug": d.get("slug"), "title": d.get("title"), "visibility": d.get("visibility"),
                "remaining": remaining(d), "tags": d.get("tags"),
                "allow_download": d.get("allow_download"), "url": (d.get("urls") or {}).get("preview"),
@@ -804,6 +810,9 @@ def cmd_shares(args):
     code, d = call(url, f"{base}?limit={args.limit}", token)
     if code != 200:
         return emit(args, False, "shares", error=f"读取失败 {err_text(code, d)}")
+    if "items" not in d or "count" not in d:
+        # 老站点上 /api/* 的未知路径会回整站 HTML 并且状态 200，别把这种响应当空列表
+        return emit(args, False, "shares", error=OLD_SERVER_HINT)
     items = d.get("items") or []
     payload = {
         "slug": args.slug,
