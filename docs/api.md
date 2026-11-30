@@ -220,6 +220,24 @@ Chrome、Edge、Firefox、Safari 导出的书签都是同一种 Netscape HTML，
 `url` 会做规范化：邮箱可只填地址（自动补 `mailto:`），其他不带协议的自动补 `https://`，
 `javascript:` / `data:` 之类非 http(s) 协议直接丢弃。门户页顶部据此渲染一行图标链接。
 
+## 分享数据（短 ID）
+
+给「整份状态都在前端」的页面用：页面把一段文本存进来，换一个 8 位 ID，分享链接只带 ID
+（`/v/<slug>/#s=<id>`），不再把几十 KB 的 data URL 塞进 URL。写入免登录，所以限额很紧。
+
+| 方法 | 路径 | 权限 | 说明 |
+|---|---|---|---|
+| POST | `/api/share/{slug}` | 🟢 | body 为任意 UTF-8 文本（≤200KB）→ `{id, expires_at}`。项目须 `active` 且开启分享存储，否则 403；单 IP 每分钟 10 次（429）；单项目累计 50MB（507） |
+| GET | `/api/share/{slug}/{id}` | 🟢 | 原样返回写入的文本（`text/plain`，`Cache-Control: max-age=3600`，每次读 `hits+1`）；不存在/已过期 → 404 |
+| GET | `/api/projects/{slug}/shares` | 👤/🛡 | 列表 + 统计：`count` / `bytes` / `limit_bytes` / `hits` / `share_enabled` / `ttl_days` / `items`；`limit`（≤500）、`offset` |
+| GET | `/api/projects/{slug}/shares/export` | 👤/🛡 | 全量导出 JSON（带 `Content-Disposition`），迁移和排查用 |
+| DELETE | `/api/projects/{slug}/shares` | 👤/🛡 | 清空，返回 `{deleted}` |
+| DELETE | `/api/projects/{slug}/shares/{id}` | 👤/🛡 | 删单条 |
+
+开关在项目上：`PATCH /api/projects/{slug}` 的 `share_enabled`、`share_ttl_days`
+（天，`0` = 跟随项目一起回收）。项目被删/到期删除时分享数据一并删除，到期的由后台清理任务回收
+（与孤儿目录清理同一轮，约 30 分钟一次）。命令行用 `agentctl shares <slug>` 管理。
+
 ## 访客侧
 
 | 方法 | 路径 | 权限 | 说明 |
