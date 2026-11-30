@@ -33,6 +33,14 @@ KINDS = {"static", "zip", "link"}
 VISIBILITY = {"portal", "link", "private"}
 EXPIRE_ACTIONS = {"block", "delete"}
 
+# 项目介绍：门户卡片是 -webkit-line-clamp:2，列表视图单行省略，
+# 超过这个长度就只剩省略号，所以入口统一截断，别让 Markdown 小作文白写
+DESC_MAX = 80
+
+
+def _clamp_desc(raw) -> str:
+    return str(raw or "").strip()[:DESC_MAX]
+
 
 def origin_of(request: Request) -> str:
     proto = request.headers.get("x-forwarded-proto") or request.url.scheme
@@ -326,11 +334,16 @@ def get_project(slug: str, request: Request, user: dict = Depends(current_user))
         counts = conn.execute(
             "SELECT COUNT(*) c FROM tags"
         ).fetchone()
+        from .share import share_stats
+        shares = share_stats(conn, row["id"])
     item = project_dict(row, origin_of(request), tags)
     item["files"] = storage.file_list(slug)
     item["daily_views"] = daily
     item["events"] = events
     item["tag_count"] = counts["c"]
+    item["share_enabled"] = bool(row["share_enabled"])
+    item["share_ttl_days"] = row["share_ttl_days"]
+    item["shares"] = shares
     return item
 
 
@@ -352,7 +365,7 @@ async def upload_project(request: Request, user: dict = Depends(current_user)):
     form = await request.form()
     slug_in = str(form.get("slug") or "").strip()
     title = str(form.get("title") or "").strip()
-    description = str(form.get("description") or "").strip()
+    description = _clamp_desc(form.get("description"))
     hours_raw = form.get("hours")
     forever = str(form.get("forever") or "").lower() in ("1", "true", "yes", "on")
     expire_action = str(form.get("expire_action") or "")
@@ -538,7 +551,7 @@ async def create_link(request: Request, user: dict = Depends(current_user)):
             "INSERT INTO projects(slug, title, description, owner_id, kind, link_url, visibility, "
             "collection_id, expire_action, expires_at, status, created_at, updated_at) "
             "VALUES(?,?,?,?,'link',?,?,?,?,?,'active',?,?)",
-            (slug, title, str(body.get("description") or ""), user["id"], url, visibility,
+            (slug, title, _clamp_desc(body.get("description")), user["id"], url, visibility,
              collection_id, body.get("expire_action") or default_expire_action(), expires_at, t, t),
         )
         pid = cur.lastrowid
@@ -572,13 +585,23 @@ async def patch_project(slug: str, request: Request, user: dict = Depends(curren
         args.append(new_title)
     if "description" in body:
         sets.append("description=?")
-        args.append(str(body["description"])[:200])
+        args.append(_clamp_desc(body["description"]))
     if "visibility" in body and body["visibility"] in VISIBILITY:
         sets.append("visibility=?")
         args.append(body["visibility"])
     if "allow_download" in body:
         sets.append("allow_download=?")
         args.append(1 if body["allow_download"] else 0)
+    if "share_enabled" in body:
+        sets.append("share_enabled=?")
+        args.append(1 if body["share_enabled"] else 0)
+    if "share_ttl_days" in body:
+        try:
+            ttl = max(0, min(int(body["share_ttl_days"] or 0), 3650))
+        except (TypeError, ValueError):
+            raise HTTPException(status_code=400, detail="share_ttl_days 需为 0~3650 的整数")
+        sets.append("share_ttl_days=?")
+        args.append(ttl)
     if "expire_action" in body and body["expire_action"] in EXPIRE_ACTIONS:
         sets.append("expire_action=?")
         args.append(body["expire_action"])
@@ -650,7 +673,8 @@ async def patch_project(slug: str, request: Request, user: dict = Depends(curren
         ).fetchall()]
     diff = {}
     for f in ("title", "description", "visibility", "expires_at", "expire_action",
-              "collection_id", "slug", "allow_download", "status"):
+              "collection_id", "slug", "allow_download", "status",
+              "share_enabled", "share_ttl_days"):
         try:
             a, b = row[f], fresh[f]
         except (IndexError, KeyError):
@@ -670,6 +694,7 @@ def delete_project(slug: str, user: dict = Depends(current_user)):
     storage.remove_project_files(row["slug"])
     views.reset(row["id"])
     with db() as conn:
+        conn.execute("DELETE FROM shares WHERE project_id=?", (row["id"],))
         conn.execute("DELETE FROM projects WHERE id=?", (row["id"],))
         # 项目没了，它独有的标签也就没人用了，顺手回收，池子不会越删越脏
         tagspec.prune_orphans(conn)
@@ -699,6 +724,7 @@ async def bulk_action(request: Request, user: dict = Depends(current_user)):
         if action == "delete":
             storage.remove_project_files(row["slug"])
             with db() as conn:
+                conn.execute("DELETE FROM shares WHERE project_id=?", (row["id"],))
                 conn.execute("DELETE FROM projects WHERE id=?", (row["id"],))
         elif action in ("expire", "block"):
             with db() as conn:

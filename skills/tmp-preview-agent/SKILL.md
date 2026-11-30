@@ -101,7 +101,8 @@ Windows 文件句柄重试）。同一个 slug 被多路同时覆盖时文件不
 ```bash
 # 方式一：CLI 一次性登录，凭据存本地
 python scripts/agentctl.py login --url https://preview.example.com --username alice --password xxx
-python scripts/agentctl.py deploy ./dist --title "落地页 v3" --ttl 24 --tags 前端,v3
+python scripts/agentctl.py deploy ./dist --title "落地页 v3" --ttl 24 --tags 前端,v3 \
+  --desc "落地页改版稿，给设计团队过稿，布局已定等文案"
 
 # 方式二：账号密码直接换 Key（CLI 内部就是这一步）
 curl -X POST -d '{"username":"alice","password":"xxx"}' https://<站点>/api/token
@@ -143,7 +144,8 @@ curl -H "Authorization: Bearer pv_xxx" https://preview.example.com/api/projects
 
 ```bash
 # CLI（会自动打包成 zip 上传，跳过 node_modules/.git 等）
-python scripts/agentctl.py deploy ./dist --title "落地页 v3" --ttl 24 --tags 前端,v3 --visibility link
+python scripts/agentctl.py deploy ./dist --title "落地页 v3" --ttl 24 --tags 前端,v3 --visibility link \
+  --desc "落地页改版稿，给设计团队过稿，布局已定等文案"
 ```
 
 ```bash
@@ -151,6 +153,7 @@ python scripts/agentctl.py deploy ./dist --title "落地页 v3" --ttl 24 --tags 
 curl -H "Authorization: Bearer pv_xxx" \
   -F "slug=landing-v3" -F "title=落地页 v3" -F "hours=24" \
   -F "visibility=link" -F "tags=前端,v3" \
+  -F "description=落地页改版稿，给设计团队过稿，布局已定等文案" \
   -F "files=@dist/index.html" \
   -F "files=@dist/assets/app.js" \
   https://<站点>/api/projects
@@ -169,7 +172,17 @@ curl -H "Authorization: Bearer pv_xxx" \
   **`--title` 不传就退回目录名，目录名一长就被截短**——部署前主动起个 ≤10 字的短名，
   别让机器替你截。CLI 现在会在截短时打印 ⚠️ 与截短结果；上传超长自动截短（返回体里 `title`
   是真实落库的名字），`set --title` 改名超长则直接 `422`（CLI 会在本地先拦下来并说明）。
-  版本/环境放名字尾部（`落地页 v3`），客户名、时间、用途写 `--tags` 或 `--desc`。
+  版本/环境放名字尾部（`落地页 v3`）。
+- **每个项目都要写介绍，一句话就够**：门户卡片是「标题 + 两行介绍」，
+  没介绍的卡片在列表里只有一个 `—`，访客和同事都得点进去猜这是什么。
+  - 写法：**是什么 + 给谁看 + 现在什么状态**，15~40 字，说人话
+  - 上限 **80 字**（`DESC_MAX`，服务端与 CLI 同规则）。门户两行之后就是省略号，
+    多写的部分谁也看不到，长文请放进页面里
+  - ✅ `给设计团队看的落地页改版稿，布局已定，等文案确认`
+  - ✅ `Q4 客服培训手册 v2，可直接发门店`
+  - ❌ `测试` / `临时` / `demo` —— 等于没写，等于让别人再问一遍
+  - ❌ 直接贴 README 一整段 —— 卡片上读不了长文
+  - CLI 不传 `--desc` 会打 `⚠️` 提醒，超长会截断并告诉你截到多少
 
 ### 2. 只登记一个外链（不发文件）
 
@@ -408,7 +421,9 @@ DELETE /api/settings/themes/{id}                    # 卸载（内置不可卸�
 6. **Key 泄漏的第一步是轮换**，不是改密码：`PATCH /api/agents/{id} {"rotate_key": true}`。
 7. **项目名 ≤10 个中文字符（≈20 个半角）**：`deploy` / `link` 不传 `--title` 会退回目录名或 URL，
    一长就被自动截短；改名（`set --title`）超长直接 422。部署前主动起个短名，
-   版本号放尾部（`落地页 v3`），细节写 `--tags` / `--desc`。
+   版本号放尾部（`落地页 v3`）。
+8. **发布必带介绍**：`--desc` 一句话（是什么 / 给谁看 / 什么状态），≤80 字。
+   门户卡片只显示两行，没写就只有标题，等于把「这是什么」留给别人猜。
 
 ## 六、相关文档
 

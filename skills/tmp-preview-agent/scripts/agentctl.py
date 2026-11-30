@@ -45,6 +45,27 @@ from pathlib import Path
 # 上传 / 建外链超长会被截短（服务端与这里同规则），改名（set --title）超长直接 422。
 TITLE_MAX_WIDTH = 10.0
 
+# 项目介绍上限：门户卡片是两行截断（-webkit-line-clamp:2），列表视图单行省略。
+# 超过这个长度多写的部分在页面上根本看不到，所以入口就截断，和 backend DESC_MAX 对齐。
+DESC_MAX = 80
+
+
+def check_desc(raw) -> str:
+    """项目介绍：没写就提醒，写太长就截到门户能显示的长度。
+
+    门户卡片是两行截断，不写介绍的卡片只有标题 + 归属 + 倒计时，
+    访客和同事都得点开才知道这是什么。
+    """
+    desc = str(raw or "").strip()
+    if not desc:
+        log("⚠️  没传 --desc：门户卡片上只有标题，别人看不出这是什么。补一句 15~40 字的介绍")
+        return ""
+    if len(desc) > DESC_MAX:
+        log(f"⚠️  --desc {len(desc)} 字，门户只显示两行（≈{DESC_MAX} 字），已截断；"
+            f"一句话说明「是什么 / 给谁看 / 现在什么状态」更好读")
+        return desc[:DESC_MAX]
+    return desc
+
 
 def _char_w(ch: str) -> float:
     return 1.0 if unicodedata.east_asian_width(ch) in ("W", "F") else 0.5
@@ -454,11 +475,12 @@ def cmd_deploy(args):
             log(f"⚠️  未传 --title，退回目录名超过 10 个中文字符（约 20 个半角），"
                 f"已截成「{clamp_title(root.name)}」；部署前主动传个短名，别让机器替你截")
         title = clamp_title(title)
+    desc = check_desc(args.desc)
     slug = args.slug or slugify(root.name)
     fields = {
         "slug": slug,
         "title": title,
-        "description": args.desc or "",
+        "description": desc,
         "tags": args.tags or "",
         "expire_action": args.expire_action,
         "visibility": args.visibility,
@@ -537,7 +559,7 @@ def cmd_link(args):
         "link_url": args.url_to,
         "title": link_title,
         "visibility": args.visibility,
-        "description": args.desc or "",
+        "description": check_desc(args.desc),
         "tags": args.tags or "",
     }
     if args.slug:
