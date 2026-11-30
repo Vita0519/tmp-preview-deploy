@@ -192,9 +192,25 @@ def main() -> int:
     # ---- 建 Release ----
     log = ""
     if prev:
-        # 排除发版自身的 chore(release) 提交，否则「变更」里会出现「- chore(release): vX.Y.Z」
-        log = run(["git", "log", f"{prev}..HEAD", "--pretty=- %s", "--no-merges",
-                   "--invert-grep", "--grep=^chore(release)"])
+        # 变更列表只列「最终留在版本里的东西」：
+        #   - 跳过 chore: 前缀（发版自身的 chore(release)、以及各种「暂不包含 XXX」的收尾提交）
+        #   - 跳过被 revert 掉的提交，否则会同时出现「加了 X」和「撤了 X」两行，
+        #     读的人得自己推理到底有没有 X
+        raw = run(["git", "log", f"{prev}..HEAD", "--no-merges",
+                   "--pretty=%H%x1f%s%x1f%b%x1e"])
+        records = [r.split("\x1f") for r in raw.split("\x1e") if r.strip()]
+        reverted = set()
+        for rec in records:
+            if len(rec) >= 3:
+                reverted |= set(re.findall(r"This reverts commit ([0-9a-f]{40})", rec[2]))
+        lines = [
+            f"- {subj}"
+            for rec in records
+            if len(rec) >= 2
+            for sha, subj in [(rec[0], rec[1])]
+            if sha not in reverted and not subj.startswith("chore")
+        ]
+        log = "\n".join(lines)
     body = "\n".join([
         f"## {tag}",
         "",
