@@ -190,11 +190,30 @@ Chrome、Edge、Firefox、Safari 导出的书签都是同一种 Netscape HTML，
 
 | 方法 | 路径 | 权限 | 说明 |
 |---|---|---|---|
-| GET | `/api/settings` | 🛡 | 站点配置 + `ttl_defaults` + `theme` + `site_icon` + `author` + `author_types` + 运行信息 + 最近操作 |
-| PATCH | `/api/settings` | 🛡 | `{site_title, ttl_defaults:{portal,link,private}, default_expire_action, public_portal, theme_plugin, theme_accent, tag_max_per_project, tag_bar_limit, author}`；切 `theme_plugin` 时主色跟随该主题默认值（除非同请求带 `theme_accent`） |
+| GET | `/api/settings` | 🛡 | 站点配置 + `ttl_defaults` + `theme` + `site_icon` + `author` + `author_types` + `beian` + 运行信息 + 最近操作 |
+| PATCH | `/api/settings` | 🛡 | `{site_title, ttl_defaults:{portal,link,private}, default_expire_action, public_portal, theme_plugin, theme_accent, tag_max_per_project, tag_bar_limit, author, beian}`；切 `theme_plugin` 时主色跟随该主题默认值（除非同请求带 `theme_accent`） |
 | POST | `/api/settings/icon` | 🛡 | `multipart/form-data` 上传站点图标，字段名 `file`；同时间只留一份 |
 | DELETE | `/api/settings/icon` | 🛡 | 删除自定义图标，回到内置沙漏图标 |
+| POST | `/api/settings/beian/parse` | 🛡 | `{text}`：粘贴备案页「复制 HTML 代码」那段，返回 `{icp_no, psb_no, psb_code}`；认不出 → 422 |
 | POST | `/api/settings/tags/prune` | 🛡 | 清理没有任何项目在用的标签，返回剩余占用 |
+
+### 页脚备案信息（`beian`）
+
+门户页脚最后一行，渲染在 `<footer class="pfoot">` **之后**（不挤占 AGPL 署名那一行）：
+
+```json
+{"icp_no":"粤ICP备2024306829号-1","icp_url":"https://beian.miit.gov.cn/",
+ "psb_no":"粤公网安备44195002000102号","psb_code":"44195002000102",
+ "badge":"builtin","links":[{"label":"隐私政策","url":"/privacy"}],"filled":true}
+```
+
+- 存 `settings` 里的一条 JSON（key = `beian`），**没有新表**，备份包结构不变；
+- 只填号：ICP 链接固定工信部，公安号从号里提取数字拼 `beian.mps.gov.cn/#/query/webSearch?code=`；
+- `psb_code` 由服务端算，前端不用传；`badge` 只认 `builtin` / `none`；
+- 号码只允许中文、字母、数字、`-`、空格（`<` `>` `"` 等一律判无效并清洗成空串，不静默改号）；
+- `links` 只放行 `http(s)://`、`/` 开头相对路径、`mailto:`，最多 5 条；
+- 两个号都没填 → 门户不渲染这一行（连空容器都不留）；
+- 恢复旧备份会把这条设置一起退回那次备份时的状态（整库覆盖的既有语义）。
 
 ### 主题插件与商店（仅管理员）
 

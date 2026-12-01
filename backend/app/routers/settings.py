@@ -2,7 +2,7 @@
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
 from fastapi.responses import FileResponse
 
-from .. import author, branding, config, defaults, tagspec, theme, version
+from .. import author, beian, branding, config, defaults, tagspec, theme, version
 from ..db import (
     all_settings,
     db,
@@ -71,6 +71,7 @@ def read_settings(user: dict = Depends(admin_user)):
         "site_icon": _icon_payload(),
         "tags": _tags_payload(),
         "author": author.load(),
+        "beian": beian.json_for_api(),
         "author_types": [
             {"key": k, "label": v["label"], "paths": ICONS.get(v["icon"], "")}
             for k, v in author.TYPE_META.items()
@@ -133,6 +134,18 @@ async def update_settings(payload: dict, user: dict = Depends(admin_user)):
     if "tag_bar_limit" in payload:
         set_setting("tag_bar_limit", str(tagspec.clamp_bar_limit(payload["tag_bar_limit"])))
 
+    # 页脚备案信息：号码不合规会被清洗成空串（不静默改号），存入时记一笔日志，
+    # 万一填错还能从「最近操作」里看出是哪次改的；
+    # 设置页每次保存都会带上整份表单，所以只在内容真的变了时才记
+    if isinstance(payload.get("beian"), dict):
+        before = beian.load()
+        saved = beian.save(payload["beian"])
+        if saved != before:
+            log_event(
+                "settings", user["id"], None,
+                f"备案信息：ICP {saved['icp_no'] or '未填'} / 公安 {saved['psb_no'] or '未填'}",
+            )
+
     return {
         "ok": True,
         "site_title": get_setting("site_title") or config.SITE_TITLE,
@@ -146,7 +159,24 @@ async def update_settings(payload: dict, user: dict = Depends(admin_user)):
         "site_icon": _icon_payload(),
         "tags": _tags_payload(),
         "author": author.load(),
+        "beian": beian.json_for_api(),
     }
+
+
+@router.post("/beian/parse")
+def parse_beian(payload: dict, user: dict = Depends(admin_user)):
+    """把备案页「复制 HTML 代码」粘进来的那段解析成号码与 code。
+
+    放在服务端是为了只有一份解析规则（`beian.parse_official`），
+    前端不用再写一遍正则、两处不一致。
+    """
+    text = str(payload.get("text") or "")[:4000]
+    if not text.strip():
+        raise HTTPException(status_code=422, detail="粘贴的内容是空的")
+    out = beian.parse_official(text)
+    if not (out["icp_no"] or out["psb_no"]):
+        raise HTTPException(status_code=422, detail="没认出备案号，检查是不是贴全了那段代码")
+    return out
 
 
 def _icon_payload() -> dict:
