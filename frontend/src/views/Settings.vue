@@ -246,6 +246,8 @@ const form = reactive({
   default_expire_action: 'block',
   public_portal: false,
   author: { name: '', bio: '', links: [] },
+  // 页脚备案信息：只填号，链接与查询参数由后端生成
+  beian: { icp_no: '', psb_no: '', psb_code: '', badge: 'builtin', links: [] },
   tag_max: 6,
   tag_bar: 12,
   portal_max: 500,
@@ -348,6 +350,14 @@ async function load() {
     savedBoard = th.accent ? th : null
     applyBoard({ vars: th.vars, accent: th.accent, mode: th.mode })
     if (Array.isArray(d.author_types) && d.author_types.length) authorTypes.value = d.author_types
+    const b = d.beian || {}
+    form.beian = {
+      icp_no: b.icp_no || '',
+      psb_no: b.psb_no || '',
+      psb_code: b.psb_code || '',
+      badge: b.badge === 'none' ? 'none' : 'builtin',
+      links: (b.links || []).map((l) => ({ label: l.label || '', url: l.url || '' })),
+    }
     const a = d.author || {}
     form.author = {
       name: a.name || '',
@@ -394,6 +404,50 @@ function moveLink(i, d) {
   moveLinkTo(i, i + d)
 }
 
+// ---------------- 备案信息 ----------------
+const beianRaw = ref('')
+const beianBusy = ref(false)
+
+function addBeianLink() {
+  if (form.beian.links.length >= 5) return toast('最多 5 条', 'err')
+  form.beian.links.push({ label: '', url: '' })
+}
+function removeBeianLink(i) {
+  form.beian.links.splice(i, 1)
+}
+
+// 官方备案页给的是「复制 HTML 代码」，粘进来交给后端解析，免得手抠 code 参数
+async function parseBeian() {
+  const text = beianRaw.value.trim()
+  if (!text) return toast('先把官方那段 HTML 粘进来', 'err')
+  beianBusy.value = true
+  try {
+    const d = await api.post('/api/settings/beian/parse', { text })
+    if (d.icp_no) form.beian.icp_no = d.icp_no
+    if (d.psb_no) {
+      form.beian.psb_no = d.psb_no
+      form.beian.psb_code = d.psb_code || ''
+    }
+    beianRaw.value = ''
+    toast('已识别，确认后点保存')
+  } catch (e) {
+    toast(e.message || '没认出来', 'err')
+  } finally {
+    beianBusy.value = false
+  }
+}
+
+// 页脚预览：跟服务端 beian.html_block() 的排布一致（分隔符 + 图标 + 文字）
+const beianPreview = computed(() => {
+  const parts = []
+  if (form.beian.icp_no.trim()) parts.push({ text: form.beian.icp_no.trim(), badge: false })
+  if (form.beian.psb_no.trim()) parts.push({ text: form.beian.psb_no.trim(), badge: form.beian.badge !== 'none' })
+  for (const l of form.beian.links) {
+    if (l.label.trim()) parts.push({ text: l.label.trim(), badge: false })
+  }
+  return parts
+})
+
 async function save() {
   busy.value = true
   try {
@@ -417,6 +471,12 @@ async function save() {
         name: form.author.name,
         bio: form.author.bio,
         links: form.author.links.filter((l) => l.url.trim()),
+      },
+      beian: {
+        icp_no: form.beian.icp_no,
+        psb_no: form.beian.psb_no,
+        badge: form.beian.badge,
+        links: form.beian.links.filter((l) => l.label.trim() && l.url.trim()),
       },
     })
     store.siteTitle = d.site_title || store.siteTitle
@@ -559,6 +619,7 @@ async function doRestore() {
 // ---------------- 分区导航 ----------------
 const SECTIONS = [
   { id: 'site', label: '站点', icon: 'sliders' },
+  { id: 'beian', label: '备案信息', icon: 'shield' },
   { id: 'look', label: '外观', icon: 'eye' },
   { id: 'defaults', label: '项目默认值', icon: 'clock' },
   { id: 'tags', label: '标签规则', icon: 'folder' },
@@ -641,6 +702,7 @@ const state = computed(() =>
     ac: accent.value,
     tp: pluginKey.value,
     au: form.author,
+    ba: form.beian,
     tm: form.tag_max,
     tb: form.tag_bar,
   })
@@ -778,6 +840,111 @@ onUnmounted(() => {
         </section>
 
         <!-- 外观 -->
+        <section id="beian" class="panel">
+          <div class="panel-head">
+            <h2>备案信息</h2>
+            <span class="pdesc">门户页脚最后一行：ICP 备案号 / 公安备案号 / 备用链接</span>
+          </div>
+          <div class="panel-body form">
+            <div class="frow">
+              <label>ICP 备案号</label>
+              <input
+                v-model="form.beian.icp_no"
+                class="input"
+                placeholder="粤ICP备2024306829号-1"
+                maxlength="40"
+              />
+              <span class="hint">只填号，链接固定指向 beian.miit.gov.cn；留空就不显示这一段</span>
+            </div>
+
+            <div class="frow">
+              <label>公安备案号</label>
+              <input
+                v-model="form.beian.psb_no"
+                class="input"
+                placeholder="粤公网安备44195002000102号"
+                maxlength="40"
+              />
+              <span class="hint">
+                从号里自动提取查询参数{{ form.beian.psb_code ? ` ${form.beian.psb_code}` : '' }}，
+                链接指向 beian.mps.gov.cn 的备案查询页
+              </span>
+            </div>
+
+            <div class="frow">
+              <label>官方代码</label>
+              <textarea
+                v-model="beianRaw"
+                class="input codearea"
+                rows="2"
+                placeholder='把备案页「复制备案编号 HTML 代码」得到的那段粘进来，自动认出号和 code'
+              ></textarea>
+              <div class="inlinerow parsebar">
+                <button type="button" class="btn ghost sm" :disabled="beianBusy" @click="parseBeian">
+                  {{ beianBusy ? '解析中…' : '解析并填入' }}
+                </button>
+                <span class="hint">只是一个便利工具，不保存这段 HTML</span>
+              </div>
+            </div>
+
+            <div class="frow">
+              <label>备案图标</label>
+              <div class="inlinerow">
+                <label class="check">
+                  <input v-model="form.beian.badge" type="radio" value="builtin" />
+                  显示官方警徽
+                </label>
+                <label class="check">
+                  <input v-model="form.beian.badge" type="radio" value="none" />
+                  只留文字
+                </label>
+                <img class="legal-badge-demo" src="/beian-badge.png" alt="备案图标预览" />
+              </div>
+              <span class="hint">官方提供的 36×40 警徽，页脚按 14px 高显示，深色主题下同样清晰</span>
+            </div>
+
+            <div class="frow">
+              <label>额外链接</label>
+              <div class="beianrows">
+                <div v-for="(l, i) in form.beian.links" :key="i" class="beianrow">
+                  <input v-model="l.label" class="input lbl" placeholder="文字（≤12 字）" maxlength="12" />
+                  <input v-model="l.url" class="input" placeholder="/privacy 或 https://…" maxlength="300" />
+                  <button type="button" class="btn ghost sm" title="删除这条" @click="removeBeianLink(i)">
+                    <Icon name="trash" :size="14" />
+                  </button>
+                </div>
+                <button
+                  type="button"
+                  class="btn ghost sm addmore"
+                  :disabled="form.beian.links.length >= 5"
+                  @click="addBeianLink"
+                >
+                  <Icon name="plus" :size="14" /> 添加一条
+                </button>
+                <span class="hint">最多 5 条，比如隐私政策、联系我们；只放行 http(s)、/ 与 mailto:</span>
+              </div>
+            </div>
+
+            <div class="frow">
+              <label>页脚预览</label>
+              <div class="legal-preview">
+                <template v-if="beianPreview.length">
+                  <template v-for="(part, i) in beianPreview" :key="i">
+                    <span v-if="i" class="sep">|</span>
+                    <span class="it">
+                      <img v-if="part.badge" src="/beian-badge.png" alt="" />{{ part.text }}
+                    </span>
+                  </template>
+                </template>
+                <span v-else class="empty">两个号都没填，门户页脚不会出现这一行</span>
+              </div>
+              <span class="hint">
+                与门户实际渲染一致（居中、12px）；改完点右上角保存才生效
+              </span>
+            </div>
+          </div>
+        </section>
+
         <section id="look" class="panel">
           <div class="panel-head">
             <h2>外观</h2>
@@ -1926,6 +2093,33 @@ onUnmounted(() => {
   .author-preview { position: sticky; top: 76px; }
 }
 
+/* ---- 备案信息 ---- */
+.codearea { height: auto; min-height: 56px; padding: 8px 10px; font-family: var(--mono, ui-monospace, monospace); font-size: 12px; line-height: 1.5; resize: vertical; }
+/* 备案信息 —— 链接行整体占住 frow 的第二列，内部自己纵向排 */
+.parsebar { grid-column: 2; }
+.beianrows { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; }
+.beianrows .hint { margin-top: -2px; }
+.beianrows .addmore { align-self: flex-start; }
+.beianrow {
+  display: grid; grid-template-columns: 130px minmax(0, 1fr) auto;
+  gap: 8px; align-items: center; width: 100%;
+}
+.beianrow .input { height: 32px; width: 100%; }
+.legal-badge-demo { height: 24px; width: auto; }
+/* 预览条与门户页脚同构：居中、12px、竖线分隔 */
+.legal-preview {
+  display: flex; align-items: center; justify-content: center; gap: 10px; flex-wrap: wrap;
+  padding: 14px 12px; border: 1px dashed var(--line); border-radius: 8px;
+  background: rgba(var(--ink-rgb, 0, 0, 0), 0.02);
+  font-size: 12px; color: var(--ink-3); line-height: 1.5;
+}
+.legal-preview .it { display: inline-flex; align-items: center; gap: 5px; }
+.legal-preview img { height: 14px; width: auto; }
+.legal-preview .sep { color: rgba(var(--ink-rgb, 0, 0, 0), 0.25); }
+/* 窄屏与门户页脚一致：分隔符会掉到行首，直接靠 gap 分隔 */
+@media (max-width: 560px) { .legal-preview .sep { display: none; } }
+.legal-preview .empty { color: var(--ink-4); }
+
 /* ---- 链接行 ---- */
 .linkrows { display: flex; flex-direction: column; gap: 8px; }
 /* 默认两行：第一行 拖柄/类型/显示文字/排序/删除，第二行 地址占满 */
@@ -2072,6 +2266,10 @@ onUnmounted(() => {
   .setmain .form .frow { grid-template-columns: minmax(0, 1fr); gap: 6px; }
   .setmain .form .frow > label { padding-top: 0; }
   .setmain .form .frow > .hint { grid-column: auto; }
+  .parsebar { grid-column: auto; }
+  /* 窄屏把「文字 / 地址 / 删除」折成两行，别把地址挤成一条缝 */
+  .beianrow { grid-template-columns: minmax(0, 1fr) auto; }
+  .beianrow .lbl { grid-area: 1 / 1 / 2 / 3; }
   .author-grid .frow { grid-template-columns: minmax(0, 1fr); }
   .optcards { grid-template-columns: minmax(0, 1fr); }
   .ttlgrid { grid-template-columns: minmax(0, 1fr); max-width: none; }

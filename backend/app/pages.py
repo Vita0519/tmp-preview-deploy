@@ -1,7 +1,7 @@
 """服务端渲染的轻页面：访客预览外壳 / 门户 / 错误页（无框架，首屏快）。"""
 from html import escape
 
-from . import branding, config, theme
+from . import beian, branding, config, theme
 
 FONT = (
     '-apple-system,BlinkMacSystemFont,"PingFang SC","Hiragino Sans GB",'
@@ -563,6 +563,17 @@ font-weight:500;transition:color .16s}
 /* AGPL 署名链接：别太抢眼，但也不能被截断或藏起来 */
 .flink.credit{color:var(--ink-4,#4d5357);font-size:11.5px;letter-spacing:.01em}
 .flink.credit:hover{color:var(--brand)}
+/* ---------- 备案信息（页脚最后一行，居中） ---------- */
+.legal{display:flex;align-items:center;justify-content:center;gap:12px;flex-wrap:wrap;
+margin-top:12px;padding-top:12px;border-top:1px solid rgba(var(--ink-rgb),.07);
+color:var(--ink-3,#757a7e);font-size:12px;line-height:1.5}
+.legal .legalink{display:inline-flex;align-items:center;gap:5px;color:var(--ink-3,#757a7e);
+font-weight:500;transition:color .16s}
+.legal .legalink:hover{color:var(--brand)}
+.legal .legalbadge{height:14px;width:auto;display:block;flex:0 0 auto}
+.legal .legal-sep{color:rgba(var(--ink-rgb),.25)}
+/* 窄屏：竖线分隔符在换行时会掉到行首（"| 隐私政策"），干脆不显示，靠间距分隔 */
+@media (max-width:560px){.legal{gap:8px 14px;margin-top:10px}.legal .legal-sep{display:none}}
 @media (max-width:560px){.pfoot{justify-content:flex-start;gap:10px}}
 """
 
@@ -1172,6 +1183,9 @@ def portal_page(
         f'<div class="flinks">{foot_right}</div>'
         '</footer>'
     )
+    # 备案信息（ICP / 公安备案）单独一行放在页脚之后：不塞进 footer 内部，
+    # 免得自定义内容和 AGPL 署名抢位置；没填就返回空串，不留空行
+    legal = beian.html_block()
     # 服务端只取最近 N 个：超出部分必须明说，不能让人以为「就这么多」
     trunc_note = ""
     if truncated > 0:
@@ -1266,6 +1280,7 @@ def portal_page(
 </div>
 {trunc_note}
 {foot}
+{legal}
 </div>
 <script>
 {PORTAL_JS.replace("__NOW__", str(server_now)).replace("__TAGBAR__", str(tag_limit)).replace("__SERVER__", "1" if server_mode else "0")}
