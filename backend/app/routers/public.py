@@ -15,6 +15,13 @@ router = APIRouter(tags=["public"])
 
 NOINDEX = {"X-Robots-Tag": "noindex, nofollow"}
 
+# 带「推荐」标签的项目在「最新创建」排序里排最前。用 EXISTS 而不是 JOIN，
+# 一个项目命中多个标签时不会出现重复行；切到其它排序时不带这段（假排序比不排序更糟）。
+REC_FIRST = (
+    "(EXISTS (SELECT 1 FROM project_tags rpt JOIN tags rt ON rt.id=rpt.tag_id "
+    f"WHERE rpt.project_id=p.id AND rt.name='{tagspec.RECOMMEND}')) DESC"
+)
+
 # 失效链接的落点：门户首页。门户本身有权限控制（未登录/不公开时会转去登录），
 # 所以这里无脑指 /portal 即可，不需要在跳转处再判一次权限，也不会泄露项目是否存在。
 PORTAL_HOME = "/?gone=1"
@@ -106,6 +113,7 @@ def _dict(row, origin: str) -> dict:
             "username": row["owner_username"],
             "display_name": row["owner_display_name"] or row["owner_username"],
         }
+    row_tags = _row_tags(row)
     return {
         "slug": row["slug"],
         "title": row["title"],
@@ -123,7 +131,9 @@ def _dict(row, origin: str) -> dict:
         "expired": row["status"] == "expired"
         or (row["expires_at"] is not None and row["expires_at"] <= now_ms()),
         "views": row["views"],
-        "tags": _row_tags(row),
+        "tags": row_tags,
+        # 推荐是保留标签，前端不该自己再比一遍字符串
+        "recommend": any(tagspec.is_recommend(t) for t in row_tags),
         # 归属：谁建的/谁挂的外链就归谁。门户要按成员筛选，所以 id 也得带上
         "owner_id": row["owner_id"] if "owner_id" in keys else None,
         "owner": owner,
@@ -341,7 +351,7 @@ def portal(request: Request):
         ).fetchone()["c"]
         server_mode = total_public > cap
         where, args = base_where, [now]
-        order = "p.created_at DESC"
+        order = REC_FIRST + ", p.created_at DESC"
         owner_opts = None
         if server_mode:
             qp = request.query_params
@@ -375,7 +385,7 @@ def portal(request: Request):
                 "exp": "p.expires_at IS NULL, p.expires_at ASC",
                 "views": "p.views DESC",
                 "name": "p.title COLLATE NOCASE ASC",
-            }.get(qp.get("sort") or "", "p.created_at DESC")
+            }.get(qp.get("sort") or "", REC_FIRST + ", p.created_at DESC")
             # 成员下拉要列全站成员，不能只列当前筛选结果里的
             owner_opts = [
                 (r["oid"], r["name"] or "未知", r["n"])

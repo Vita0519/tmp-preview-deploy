@@ -447,6 +447,7 @@ def cmd_health(args):
         return emit(args, False, "health", error=err_text(code, meta))
     code2, me = call(url, "/api/auth/me", token)
     drift = version_drift(meta.get("version"))
+    tags_rule = meta.get("tags") or {}
     payload = {
         "url": url,
         "version": meta.get("version"),
@@ -457,12 +458,18 @@ def cmd_health(args):
         "online": meta.get("online"),
         "public_portal": meta.get("public_portal"),
         "ttl_defaults": meta.get("ttl_defaults"),
+        # 标签上限是站点配置，管理员随时能调小。别把它写死在文档里，
+        # 每次开工先看这里的数字，才不会拿 6 个标签去撞 3 个的上限。
+        "tags": tags_rule,
         "auth": "ok" if code2 == 200 else f"fail:{code2}",
         "role": (me.get("user") or {}).get("role") if code2 == 200 else None,
     }
     human = [
         f"站点：{url}  v{meta.get('version')}  在线 {meta.get('online')} 个项目",
         f"默认寿命：{meta.get('ttl_defaults')}",
+        f"标签上限：每项目 {tags_rule.get('max_per_project', '?')} 个"
+        + f" · 标签条 {'全部' if not tags_rule.get('bar_limit') else str(tags_rule.get('bar_limit')) + ' 个'}"
+        + f" · 保留标签「{tags_rule.get('recommend_tag', '推荐')}」仅管理员",
         f"我的 Key：{'有效' if code2 == 200 else '无效（' + str(code2) + '）'}"
         + (f" · 角色 {payload['role']}" if code2 == 200 else ""),
     ]
@@ -1133,15 +1140,18 @@ def cmd_selfcheck(args):
         code_v, meta_v = call(url, "/api/meta")
         site_v = (meta_v or {}).get("version") if code_v == 200 else None
         drift = version_drift(site_v)
+        tags_rule = (meta_v or {}).get("tags") or {}
         if drift == "same":
             log(f"  版本：CLI v{VERSION} = 站点 v{site_v}")
         else:
             log("  " + (drift_line(drift, site_v) or f"版本：CLI v{VERSION} / 站点 {site_v}"))
+        log(f"  标签上限：每项目 {tags_rule.get('max_per_project', '?')} 个"
+            f" · 标签条 {'全部' if not tags_rule.get('bar_limit') else str(tags_rule.get('bar_limit')) + ' 个'}")
         if role == "viewer":
             log("  角色是 viewer，只能读，跳过写操作检查")
             return emit(args, True, "selfcheck",
                         {"role": role, "steps": steps, "cli_version": VERSION,
-                         "site_version": site_v, "version_drift": drift,
+                         "site_version": site_v, "version_drift": drift, "tags": tags_rule,
                          "note": "viewer 无写权限，属预期"},
                         human=[f"自检结论：viewer 只能读，不能增删改（符合设计）"])
 
@@ -1190,7 +1200,8 @@ def cmd_selfcheck(args):
         ok = all(s["ok"] for s in steps)
         return emit(args, ok, "selfcheck",
                     {"role": role, "slug": slug, "steps": steps, "all_ok": ok,
-                     "cli_version": VERSION, "site_version": site_v, "version_drift": drift},
+                     "cli_version": VERSION, "site_version": site_v, "version_drift": drift,
+                     "tags": tags_rule},
                     human=[f"\n自检结论：{'全部通过 ✅' if ok else '存在失败项 ❌'}（角色 {role}）"])
     except Exception as exc:  # noqa: BLE001
         return emit(args, False, "selfcheck", {"steps": steps}, error=str(exc))

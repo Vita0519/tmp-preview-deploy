@@ -66,6 +66,12 @@ let refreshTimer = null
 let tickTimer = null
 
 const isAdmin = computed(() => store.user?.role === 'admin')
+// 批量条的「推荐」按钮文案跟着选中集合走：全推荐过 = 取消，否则 = 补齐。
+// 只给一个按钮，是因为这条浮条是 fixed + nowrap，再加一个就会顶出屏幕。
+const selectedItems = computed(() => data.items.filter((i) => selected.value.includes(i.slug)))
+const allRecommended = computed(
+  () => selectedItems.value.length > 0 && selectedItems.value.every((i) => i.recommend),
+)
 const totalPages = computed(() => Math.max(1, Math.ceil(data.total / size.value)))
 const maxTagCount = computed(() =>
   Math.max(...(data.facets.tags || []).map((t) => t.count), 1)
@@ -320,6 +326,13 @@ async function bulk(action, extra = {}, label = '') {
         ? `${d.skipped} 个不属于这个分组的主人，已跳过（分组只能放主人自己的项目）`
         : `${d.skipped} 个无权操作已跳过`)
     }
+    if (d.trimmed) {
+      extraBits.push(
+        action === 'tag_add' || action === 'recommend'
+          ? `${d.trimmed} 个标签已满（最多 ${store.tagRules.max_per_project} 个），没打上`
+          : `${d.trimmed} 个已截断`,
+      )
+    }
     toast(
       (label ? `${label} · ` : '') +
         `已处理 ${d.done} 个项目` +
@@ -335,6 +348,11 @@ async function bulk(action, extra = {}, label = '') {
 }
 
 const VIS_LABEL = { portal: '门户可见', link: '持链接可见', private: '仅自己可见' }
+
+function bulkRecommend() {
+  const off = allRecommended.value
+  bulk(off ? 'unrecommend' : 'recommend', {}, off ? '已取消推荐' : '已设为推荐')
+}
 
 async function bulkMove(cid) {
   if (!selected.value.length) return
@@ -367,9 +385,33 @@ function onCreated(d) {
   if (d?.slug) openSlug.value = d.slug
 }
 
+/**
+ * 单个项目的「推荐」开关。
+ *
+ * 推荐是保留标签而不是独立字段，所以这里改的是 tags：把「推荐」摘出去或加进来，
+ * 其余标签原样保留。标签满了不硬塞——后端也会按上限 422，先在这儿说清楚更省事。
+ */
+async function togglePin(p) {
+  const rec = store.tagRules.recommend || '推荐'
+  const base = (p.tags || []).filter((t) => t !== rec)
+  const add = !p.recommend
+  if (add && base.length >= store.tagRules.max_per_project) {
+    toast(`标签已满（最多 ${store.tagRules.max_per_project} 个），先删一个再加「${rec}」`, 'err')
+    return
+  }
+  try {
+    await api.patch(`/api/projects/${p.slug}`, { tags: add ? [...base, rec] : base })
+    toast(add ? `已设为推荐：${p.title}` : `已取消推荐：${p.title}`)
+    refreshAll(true) // 保留多选状态，批量推荐时还能接着点
+  } catch (e) {
+    toast(e.message || '操作失败', 'err')
+  }
+}
+
 function onAction({ type, item }) {
   if (type === 'copied') toast(`已复制 ${item.slug} 的链接`)
   if (type === 'copy-failed') toast('复制失败，请手动复制', 'err')
+  if (type === 'pin') togglePin(item)
   // 列表上的「分享数据」：打开抽屉并直接摊开那一块
   if (type === 'share') {
     focusShare.value = true
@@ -628,6 +670,19 @@ onBeforeUnmount(() => {
     <button class="btn sm" title="只有你和管理员登录后能打开（外部一律 404）" @click="bulkVisibility('private')">
       仅自己
     </button>
+    <template v-if="isAdmin">
+      <span class="bulksep" aria-hidden="true"></span>
+      <button
+        class="btn sm recbtn"
+        :title="allRecommended
+          ? '把所选项目的推荐全部取消'
+          : '把所选项目设为推荐（门户「最新创建」排序里排最前）'"
+        @click="bulkRecommend"
+      >
+        <Icon name="star" :size="14" :style="allRecommended ? 'fill: currentColor' : ''" />
+        {{ allRecommended ? '取消推荐' : '设为推荐' }}
+      </button>
+    </template>
     <span class="bulksep" aria-hidden="true"></span>
     <select
       class="field sm"

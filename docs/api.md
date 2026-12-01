@@ -29,7 +29,7 @@
 | POST | `/api/projects/link` | ✍ | 登记外链：`{link_url,title,slug,description,tags,hours,forever,visibility,collection_id}` |
 | PATCH | `/api/projects/{slug}` | ✍ | 改属性：`title,description,tags[],visibility,allow_download,expire_action,hours,permanent,expires_at,slug(改名),revive,collection_id`（`null` / `"none"` = 移出分组） |
 | DELETE | `/api/projects/{slug}` | ✍ | 删除项目与文件 |
-| POST | `/api/projects/bulk` | ✍ | `{slugs[], action}`，action ∈ `delete, expire, permanent, extend, allow_download, deny_download, visibility, tag_add, collection`（后者带 `collection_id`，`null` = 移出） |
+| POST | `/api/projects/bulk` | ✍ | `{slugs[], action}`，action ∈ `delete, expire, permanent, extend, allow_download, deny_download, visibility, tag_add, collection, recommend, unrecommend`（`collection` 带 `collection_id`，`null` = 移出；`recommend`/`unrecommend` 仅 admin，否则 403） |
 | POST | `/api/projects/{slug}/reset-views` | ✍ | 访问计数清零 |
 | GET | `/api/stats/trend` | ✍ | 近 N 天访问趋势（默认 14） |
 
@@ -322,30 +322,43 @@ Chrome、Edge、Firefox、Safari 导出的书签都是同一种 Netscape HTML，
 
 | 项 | 规则 | 违规返回 |
 |---|---|---|
-| 每个项目数量 | ≤ 6 个（**设置里可调到 1–6**） | `每个项目最多 3 个标签，你填了 8 个` |
+| 每个项目数量 | `tag_max_per_project`（默认 6，设置里可调小到 1–6） | `每个项目最多 3 个标签，你填了 8 个` |
 | 单个长度 | 1–12 字（中文按 1 字） | `标签「xxx」太长了：最多 12 个字` |
 | 允许字符 | 中英文、数字与 `+ # . - _`（不许空格） | `标签「数据/分析」含有不允许的字符…` |
 | 分隔符 | `,` `，` `、` `;` `；` 空白 | — |
 | 归一化 | NFKC 全角转半角 + 英文小写 + 去重保序 | `Vue`/`VUE`/`vue` → `vue` |
 | 全站池 | ≤ 300 个不同标签 | `全站标签已达 300 个上限，请改用已有标签` |
+| 保留标签 | 「推荐」只有 admin 能加/摘 | `「推荐」标签仅管理员可设置，请去掉后再保存` |
 
 写入入口只有 `db.set_tags()` 一处：`POST /api/projects`、`POST /api/projects/link`、
 `PATCH /api/projects/{slug}`、`POST /api/projects/bulk`（`tag_add`）都走它。
 没人引用的标签会自动回收（改标签、删项目、到期清理时），所以池子不会越用越脏。
 批量 `tag_add` 是「合并」语义：已有标签在前，新标签塞到上限为止，塞不下的项目计入返回的 `trimmed`。
 
+**「推荐」是保留标签**（`tagspec.RECOMMEND`，名字写死在代码里，不在设置里改）：
+
+- 权限：非 admin 想加或摘它 → `422`（单个项目）/ `403`（批量 `recommend`）。判断用**差集**——
+  `PATCH` 提交的是全量标签，成员编辑一个已被推荐的项目会把「推荐」原样带回，那不算改动，放行。
+- 门户：卡片上不按普通标签渲染，而是提升成金色徽章（`data-rec="1"`）；
+  `data-tags` 里仍然保留它，所以「按推荐筛选」和搜索「推荐」都能命中。
+- 排序：**只在「最新创建」这一档**把带推荐的项目排最前，切到按名称/访问/到期时不插队。
+- 标签条：钉在第一位，且不占 `tag_bar_limit` 的数量。
+- 数据上它就是一个普通标签，**没有新表也没有新列**，备份/恢复天然兼容（恢复旧备份时，
+  那时的推荐状态原样回来）。
+
 两条软限制在设置页能改，都走 `PATCH /api/settings`：
 
 | 字段 | 默认 | 范围 | 作用 |
 |---|---|---|---|
 | `tag_max_per_project` | 6 | 1–6 | 每个项目最多几个标签；越界值会被夹到合法区间 |
-| `tag_bar_limit` | 12 | `0` 或 4–40 | 门户标签条放几个标签；`0` = 全部（仍以 40 封顶） |
+| `tag_bar_limit` | 0 | `0` 或 4–300 | 门户标签条放几个标签；`0` = 全部（默认，横滑查看） |
 
 `GET /api/settings` 与 `GET /api/meta` 的 `tags` 字段会带上生效值
-（`max_per_project`、`max_per_project_cap`、`bar_limit`、`bar_limit_max`）。门户标签条按
-**被引用次数从多到少**取前 `tag_bar_limit` 个，同频按首次出现顺序，被折叠的用「还有 N 个」
-占位（无点击行为，鼠标悬停提示去设置里放宽）；如果当前筛选的标签不在前 N 个里，会强制顶到条上，
-避免出现「筛选中却看不到选中项」。
+（`max_per_project`、`max_per_project_cap`、`bar_limit`、`bar_limit_max`、`recommend_tag`）。
+门户标签条默认全部平铺、左右滑动（`overflow-x:auto` + 两侧渐隐 + 滚轮转横滑）；
+管理员把它调小后，超出的才按**被引用次数从多到少**折叠成「还有 N 个」占位，
+当前筛选的标签不在条上时会强制顶上去，避免出现「筛选中却看不到选中项」。
+旧版本默认值（8/12/16/24）在升级时会被迁移成 `0`（`db._migrate_tag_bar`），手填的其它数字不动。
 
 **到期删除的视觉标记**
 

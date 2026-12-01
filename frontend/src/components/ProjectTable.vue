@@ -1,6 +1,7 @@
 <script setup>
 import { computed } from 'vue'
 import Icon from './Icon.vue'
+import { store } from '../store'
 import { fmtBytes, fmtDate, fmtRemain, initial, relTime, typeLabel, visHint, visLabel } from '../format'
 
 const props = defineProps({
@@ -13,6 +14,9 @@ const props = defineProps({
 })
 
 const emit = defineEmits(['sort', 'open', 'toggle', 'toggle-all', 'action'])
+
+// 「推荐」是保留标签：入口只给管理员，跟后端的 403 对齐
+const isAdmin = computed(() => store.user?.role === 'admin')
 
 const allOn = computed(
   () => props.items.length > 0 && props.items.every((i) => props.selected.includes(i.slug))
@@ -134,6 +138,9 @@ function copyLink(p) {
               </div>
               <div class="pmeta">
                 <div class="pname">
+                  <span v-if="p.recommend" class="recstar" title="已推荐：门户「最新创建」排序里排最前">
+                    <Icon name="star" :size="12" />
+                  </span>
                   <span class="truncate" style="max-width: 260px">{{ p.title }}</span>
                   <span
                     v-if="p.expire_action === 'delete'"
@@ -215,6 +222,16 @@ function copyLink(p) {
                 @click="emit('action', { type: 'share', item: p })"
               >
                 <Icon name="layers" :size="16" />
+              </button>
+              <button
+                v-if="isAdmin"
+                class="btn sm icon starbtn"
+                :class="{ on: p.recommend }"
+                :title="p.recommend ? '取消推荐' : '设为推荐'"
+                :aria-pressed="!!p.recommend"
+                @click="emit('action', { type: 'pin', item: p })"
+              >
+                <Icon name="star" :size="16" :style="p.recommend ? 'fill: currentColor' : ''" />
               </button>
               <button class="btn sm icon" title="复制链接" @click="copyLink(p)">
                 <Icon name="copy" :size="16" />

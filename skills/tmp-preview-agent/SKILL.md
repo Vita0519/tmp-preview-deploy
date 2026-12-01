@@ -68,6 +68,8 @@ python scripts/agentctl.py selfcheck     # 用当前身份真跑一遍：建→�
 
 - `version_drift` 有四种值：`same` / `cli_older`（CLI 旧，**最常见**）/ `cli_newer`（站点旧）/ `unknown`；
 - `--json` 里直接有 `cli_version` 与 `version_drift`，不用再单独跑 `--version`；
+- 输出里还有一行**当前标签上限**（`tags.max_per_project` / `tags.bar_limit` / `tags.recommend_tag`），
+  它随管理员设置变化。打标签前以这一行为准，别用记下来的旧数字。
 - 反方向（站点比 CLI 旧）CLI 本来就会识别：旧后端对未知 `/api/*` 会回整站 HTML + 200，按响应体判定并提示升级。
 
 **输出契约（给上游程序读）**
@@ -236,25 +238,27 @@ curl -X POST -H "Authorization: Bearer pv_xxx" -H "Content-Type: application/jso
 ```
 
 `action` 取值：`delete` / `expire` / `block` / `permanent` / `extend` / `allow_download` /
-`deny_download` / `visibility` / `tag_add`。
+`deny_download` / `visibility` / `tag_add` / `recommend` / `unrecommend`。
 
 返回 `{"done":N,"skipped":M,"expired":K,"trimmed":T}`：`skipped` 是无权操作的项目数，
 `expired` 是被改成门户可见但已经到期的项目数（需先续期才会出现在门户），
-`trimmed` 是打标签时「凑满上限就停」的项目数（上限默认 6，管理员可在设置里调到 1–6）。
+`trimmed` 是打标签时「凑满上限就停」的项目数（上限是站点设置，读 `tags.max_per_project`）。
 
 **标签有硬规则**（超了直接 422，不会悄悄截断）：
 
 | 项 | 规则 |
 |---|---|
-| 数量 | 每个项目最多 6 个（设置里可调小到 1–6，`GET /api/meta` 的 `tags.max_per_project` 是当前值） |
-| 长度 | 单个 1–12 字 |
+| 数量 | 每个项目最多 `tags.max_per_project` 个——**上限是运行时配置，管理员随时能调小**，别记死数字，先 `GET /api/meta` 读 `tags.max_per_project` |
+| 长度 | 单个 `tags.max_len` 字（默认 12） |
 | 字符 | 中英文、数字与 `+ # . - _`，不许空格 |
 | 分隔 | `,` `，` `、` `;` `；` 或空格 |
 | 归一化 | 全角转半角、英文转小写，`Vue`/`VUE`/`vue` 合并成一个 |
 | 全站池 | 最多 300 个不同标签，池满只能复用已有标签 |
+| 保留标签 | 「推荐」只有管理员能加能摘，其他人提交会被 403/422 拒绝 |
 
-422 的 `detail` 是给人看的中文，直接转述给用户即可，例如
-`每个项目最多 3 个标签，你填了 8 个`、`标签「数据/分析」含有不允许的字符`。
+422 的 `detail` 是给人看的中文，**里面的数字就是站点当前的真实上限**，直接转述给用户即可，
+例如 `每个项目最多 3 个标签，你填了 8 个`、`标签「数据/分析」含有不允许的字符`。
+撞到这条错就先按 `detail` 里的数字减到合规，不要反复重试同一组超限标签。
 
 **起标签的原则**（上面的表只管合法性，这两条管别把池子搞乱）：
 
@@ -268,8 +272,9 @@ curl -X POST -H "Authorization: Bearer pv_xxx" -H "Content-Type: application/jso
 
 调用方不需要自己做大小写或全角转换 —— 那是服务端的活，传 `3D` 存进去也是 `3d`。
 
-门户顶部那条标签栏另有显示上限（默认只放最常用的 12 个，`tags.bar_limit`，设置里可改），
-跟「一个项目能打几个」是两回事，不用向用户解释成限制。
+门户顶部那条标签栏默认**全部平铺、左右滑动**（管理员可在设置里调成只显示前 N 个，
+当前值看 `tags.bar_limit`，`0` 表示全部），跟「一个项目能打几个」是两回事，不用向用户解释成限制。
+「推荐」标签在标签条上永远排第一位，且不占上面那个数量。
 
 ### 4. 查自己的项目 / 访问量
 

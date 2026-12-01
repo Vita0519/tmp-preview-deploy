@@ -1,7 +1,8 @@
 """服务端渲染的轻页面：访客预览外壳 / 门户 / 错误页（无框架，首屏快）。"""
+import json
 from html import escape
 
-from . import beian, branding, config, theme
+from . import beian, branding, config, tagspec, theme
 
 FONT = (
     '-apple-system,BlinkMacSystemFont,"PingFang SC","Hiragino Sans GB",'
@@ -354,9 +355,12 @@ cursor:pointer;transition:.16s;white-space:nowrap}
 .tagsbar button.tball{background:var(--surface,#14171d);border-color:rgba(var(--ink-rgb),.14);color:var(--ink-2,#a1a5aa);padding:0 9px}
 .tagsbar button.tball:hover{background:rgba(var(--ink-rgb),.1);color:var(--ink,#e8eaf0)}
 .tagsbar button.tball.on{background:var(--brand-soft);border-color:rgba(var(--brand-rgb),.42);color:var(--brand)}
-.tagsbar button.tmore{background:transparent;border:1px dashed rgba(var(--ink-rgb),.24);
-color:var(--ink-3,#757a7e);cursor:help}
+.tagsbar button.tmore{background:transparent;border:1px dashed rgba(var(--ink-rgb),.24);color:var(--ink-3,#757a7e);cursor:help}
 .tagsbar button.tmore:hover{background:transparent;color:var(--ink-3,#757a7e)}
+/* 推荐 chip 钉在第一位：实底金 + 深棕字，跟普通灰色 chip 一眼分得开 */
+.tagsbar button.rectag{background:#EF9F27;border-color:#BA7517;color:#2b1a00;font-weight:700}
+.tagsbar button.rectag:hover{background:#F5B143;color:#2b1a00}
+.tagsbar button.rectag.on{background:#BA7517;border-color:#8a5a06;color:#fff6e2}
 .grid{display:grid;gap:12px;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));align-items:stretch;
 padding-top:14px;margin-bottom:18px}
 .grid[hidden]{display:none}
@@ -383,6 +387,27 @@ font-variant-numeric:tabular-nums;min-width:0}
 .tag{flex:0 0 auto;font-size:10.5px;padding:2px 7px;border-radius:5px;background:rgba(var(--ink-rgb),.07);color:var(--ink-2,#a1a5aa);
 border:1px solid rgba(var(--ink-rgb),.09);white-space:nowrap;max-width:100%;overflow:hidden;text-overflow:ellipsis}
 .tag.more{background:rgba(var(--ink-rgb),.09);color:var(--ink-3,#757a7e);cursor:help;padding:2px 5px}
+/* ---------- 推荐标签（保留标签，只有管理员能打） ----------
+   金色是「奖章」语义，跟品牌色分开：实底金 + 深棕字，深浅主题下都能读，
+   不去猜当前主题是亮是暗。::before 留给「即将到期」的警告条，这里用 ::after。 */
+.card.rec,.row.rec{border-color:rgba(239,159,39,.42)}
+/* 金色标记走顶部 2px 线：左边那条 3px 是「即将到期删除」的警告条（.card.del::before），
+   两个同时出现时不能抢同一个位置，否则到期警告会被金色盖掉。 */
+.card.rec::after,.row.rec::after{content:'';position:absolute;left:0;right:0;top:0;height:2px;
+border-radius:var(--card-radius,12px) var(--card-radius,12px) 0 0;background:#EF9F27}
+.row.rec::after{border-radius:8px 8px 0 0}
+.card.rec:hover{border-color:rgba(239,159,39,.68)}
+.card.rec.aura{animation:recaura 3.6s ease-in-out infinite}
+@keyframes recaura{
+0%,100%{box-shadow:0 0 0 1px rgba(239,159,39,.12),0 8px 20px -14px rgba(239,159,39,.45)}
+50%{box-shadow:0 0 0 1px rgba(239,159,39,.26),0 10px 26px -12px rgba(239,159,39,.72)}}
+@media (prefers-reduced-motion:reduce){.card.rec.aura{animation:none}}
+.recbadge{flex:0 0 auto;display:inline-flex;align-items:center;gap:3px;height:15px;padding:0 5px;
+border-radius:5px;background:#EF9F27;color:#2b1a00;font-size:10px;font-weight:700;letter-spacing:.02em;
+white-space:nowrap}
+.recbadge svg{width:8px;height:8px;display:block;flex:0 0 auto}
+.recstar{flex:0 0 auto;display:inline-block;width:11px;height:11px;color:#EF9F27;vertical-align:-1px}
+.recstar svg{width:100%;height:100%;display:block}
 .foot{margin-top:auto;padding-top:10px}
 .cdrow{display:flex;align-items:baseline;gap:5px;margin-bottom:6px}
 .cdlab{font-size:10.5px;color:var(--ink-4,#4d5357)}
@@ -657,6 +682,10 @@ PORTAL_JS = """
     if(state.sort==='exp'){ return (+a.dataset.exp||Infinity)-(+b.dataset.exp||Infinity); }
     if(state.sort==='views'){ return (+b.dataset.views||0)-(+a.dataset.views||0); }
     if(state.sort==='name'){ return a.dataset.title.localeCompare(b.dataset.title,'zh'); }
+    // 推荐优先只在「最新创建」这一档生效：切到别的排序还硬插队，
+    // 按名称排就成了假排序，用户会以为列表坏了。
+    var ra=a.dataset.rec==='1', rb=b.dataset.rec==='1';
+    if(ra!==rb) return ra?-1:1;
     return (+b.dataset.created||0)-(+a.dataset.created||0);
   }
   function renderPager(total,pages){
@@ -830,7 +859,7 @@ PORTAL_JS = """
     tb.classList.toggle('fade-r', more && tb.scrollLeft+tb.clientWidth<tb.scrollWidth-2);
   }
   if(tb){
-    var BAR_LIMIT=__TAGBAR__;
+    var BAR_LIMIT=__TAGBAR__, REC_TAG=__REC__;
     var tagCount={}, order=[];
     cards.forEach(function(c){
       (c.dataset.tags||'').split('|').forEach(function(t){
@@ -839,11 +868,15 @@ PORTAL_JS = """
         tagCount[t]++;
       });
     });
-    // 标签条只放「最常用」的前 N 个：项目一多，末尾那些标签基本没人点，还白占一整行。
     // 同频按首次出现顺序（order 的下标）排，保证每次刷新位置稳定。
     var shown=order.slice().sort(function(a,b){
       return (tagCount[b]-tagCount[a]) || (order.indexOf(a)-order.indexOf(b));
     });
+    // 「推荐」是保留标签：钉在第一位，且不占下面的数量上限——
+    // 它只有一两个项目在用，按引用次数排会被挤到后面甚至被截掉。
+    var hasRec=false;
+    var recAt=shown.indexOf(REC_TAG);
+    if(recAt>=0){ hasRec=true; shown.splice(recAt,1); }
     var hiddenTags=0;
     if(BAR_LIMIT>0 && shown.length>BAR_LIMIT){
       hiddenTags=shown.length-BAR_LIMIT;
@@ -868,6 +901,7 @@ PORTAL_JS = """
     }
     // 头部固定一个「全部」：标签多了横滑到右边时，清空筛选不用往回滑
     chip('全部','','tball');
+    if(hasRec){ chip(REC_TAG, REC_TAG, 'rectag'); }
     shown.forEach(function(t){ chip(t, t, ''); });
     if(hiddenTags){
       var moreBtn=document.createElement('button');
@@ -905,6 +939,12 @@ TRASH_ICON = (
 DEL_TAG = (
     '<span class="deltag" title="到期后自动删除文件与记录，不可恢复">'
     f'{TRASH_ICON}到期删除</span>'
+)
+
+# 推荐徽章上的五角星：卡片标题同级、列表行标题前都用它
+REC_STAR = (
+    '<svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">'
+    '<path d="M8 1.5l1.9 4.1 4.5.5-3.4 3 1 4.4L8 11.3 4 13.5l1-4.4-3.4-3 4.5-.5L8 1.5Z"/></svg>'
 )
 
 # 卡片上的复制按钮：复制图标 + 打勾图标（点击后切换）
@@ -1048,7 +1088,7 @@ def portal_page(
     author: dict | None = None,
     accent: str | None = None,
     truncated: int = 0,
-    tag_limit: int = 12,
+    tag_limit: int = 0,
     cols: int = 0,
     server_mode: bool = False,
     owner_opts: list | None = None,
@@ -1088,12 +1128,23 @@ def portal_page(
         # 到期「删除文件」和到期「停访」是两回事：前者会真的连目录清掉，卡片要显眼一点
         dele = (p.get("expire_action") or "block") == "delete"
         deltag = DEL_TAG if dele else ""
+        tags_list = p.get("tags") or []
+        # 「推荐」是保留标签：门户上不按普通标签渲染，而是提升成金色徽章。
+        # data-tags 仍保留它，否则按推荐筛选、搜索「推荐」都会搜不到。
+        rec = any(tagspec.is_recommend(t) for t in tags_list)
+        plain_tags = [t for t in tags_list if not tagspec.is_recommend(t)]
         card_cls = "card del" if dele else "card"
         row_cls = "row del" if dele else "row"
-        tags_list = p.get("tags") or []
+        if rec:
+            card_cls += " rec"
+            row_cls += " rec"
+        rec_badge = (
+            f'<span class="recbadge">{REC_STAR}{tagspec.RECOMMEND}</span>' if rec else ""
+        )
+        rec_star = f'<span class="recstar">{REC_STAR}</span>' if rec else ""
         # 卡片最窄 300px（减掉左右各 15px 内边距 = 270），列表行标签列按 190 算
-        tags = _fit_tags(tags_list, 258)
-        rtags = _fit_tags(tags_list, 190)
+        tags = _fit_tags(plain_tags, 258)
+        rtags = _fit_tags(plain_tags, 190)
         owner_raw = _owner_name(p)
         owner = escape(owner_raw)
         owner_id = p.get("owner_id") or 0
@@ -1109,6 +1160,7 @@ def portal_page(
             f'data-kind="{p["kind"]}" data-tags="{escape(chr(124).join(tags_list), quote=True)}" '
             f'data-act="{p.get("expire_action") or "block"}" data-owner="{owner_id}" '
             f'data-oname="{escape(owner_raw, quote=True)}" '
+            f'data-rec="{"1" if rec else "0"}" '
             f'data-title="{escape(p["title"], quote=True)}"'
         )
         cards.append(
@@ -1117,7 +1169,7 @@ def portal_page(
      aria-label="打开 {escape(p['title'])}"></a>
   <div class="top">
     <div class="tinfo">
-      <div class="name">{escape(p['title'])}<span class="kind">{KIND_LABEL.get(p['kind'], p['kind'])}</span></div>
+      <div class="name">{escape(p['title'])}{rec_badge}<span class="kind">{KIND_LABEL.get(p['kind'], p['kind'])}</span></div>
       <div class="byline"><span>{owner}</span><span class="dot"></span><span>{size}</span></div>
     </div>
   </div>
@@ -1141,7 +1193,7 @@ def portal_page(
   <a class="hit" href="{escape(target_url, quote=True)}" target="_blank"{ext_attr}
      aria-label="打开 {escape(p['title'])}"></a>
   <div class="rmain">
-    <span class="rname">{escape(p['title'])}<span class="kind">{KIND_LABEL.get(p['kind'], p['kind'])}</span></span>
+    <span class="rname">{rec_star}{escape(p['title'])}<span class="kind">{KIND_LABEL.get(p['kind'], p['kind'])}</span></span>
     <div class="rmeta">{owner} · {size}</div>
   </div>
   <p class="rdesc">{escape(p['description'] or '—')}</p>
@@ -1283,7 +1335,7 @@ def portal_page(
 {legal}
 </div>
 <script>
-{PORTAL_JS.replace("__NOW__", str(server_now)).replace("__TAGBAR__", str(tag_limit)).replace("__SERVER__", "1" if server_mode else "0")}
+{PORTAL_JS.replace("__NOW__", str(server_now)).replace("__TAGBAR__", str(tag_limit)).replace("__REC__", json.dumps(tagspec.RECOMMEND, ensure_ascii=False)).replace("__SERVER__", "1" if server_mode else "0")}
 </script></body></html>"""
 
 

@@ -89,9 +89,30 @@ def _scope_clause(user: dict) -> tuple[str, list]:
     return "p.owner_id = ?", [user["id"]]
 
 
-def _parse_tags(raw) -> list[str]:
-    """标签一律过 tagspec：归一化 + 字符/长度/数量校验，不合规抛 TagError（→422）。"""
-    return tagspec.clean(raw, max_tags=tag_cap())
+def _parse_tags(raw, user: dict | None = None, old_tags=None) -> list[str]:
+    """标签一律过 tagspec：归一化 + 字符/长度/数量校验，不合规抛 TagError（→422）。
+
+    「推荐」是保留标签，只有管理员能加能摘。这里用**差集**判断：
+    抽屉保存时提交的是全量标签，成员编辑一个管理员已经推荐过的项目会把「推荐」
+    原样带回 —— 那不是改动，不能拦，否则他连改标题都保存不了。
+    """
+    tags = tagspec.clean(raw, max_tags=tag_cap())
+    if user is not None and user.get("role") != "admin" and tagspec.recommend_changed(old_tags, tags):
+        raise tagspec.TagError(f"「{tagspec.RECOMMEND}」标签仅管理员可设置，请去掉后再保存")
+    return tags
+
+
+def _current_tags(project_id: int) -> list[str]:
+    """读项目现有标签，用来和提交的全量列表做差集。"""
+    with db() as conn:
+        return [
+            r["name"]
+            for r in conn.execute(
+                "SELECT t.name FROM project_tags pt JOIN tags t ON t.id=pt.tag_id "
+                "WHERE pt.project_id=? ORDER BY t.name",
+                (project_id,),
+            ).fetchall()
+        ]
 
 
 def _hours_to_expiry(hours) -> int | None:
@@ -374,7 +395,7 @@ async def upload_project(request: Request, user: dict = Depends(current_user)):
     visibility = str(form.get("visibility") or "link")
     if visibility not in VISIBILITY:
         visibility = "link"
-    tags = _parse_tags(form.get("tags"))
+    tags = _parse_tags(form.get("tags"), user)
     owner_username = str(form.get("owner") or "").strip()
     collection_in = str(form.get("collection") or "").strip()
 
@@ -532,6 +553,7 @@ async def create_link(request: Request, user: dict = Depends(current_user)):
     else:
         expires_at = defaults.expiry_for(visibility)
     t = now_ms()
+    tags_in = _parse_tags(body.get("tags"), user)
     collection_in = body.get("collection_id", body.get("collection"))
     collection_id = None
     if collection_in not in (None, "", 0, "0", "none", "unassigned"):
@@ -557,11 +579,11 @@ async def create_link(request: Request, user: dict = Depends(current_user)):
              collection_id, body.get("expire_action") or default_expire_action(), expires_at, t, t),
         )
         pid = cur.lastrowid
-        set_tags(conn, pid, _parse_tags(body.get("tags")))
+        set_tags(conn, pid, tags_in)
     log_event("link", user["id"], pid, slug)
     with db() as conn:
         row = conn.execute(PROJECT_SELECT + " WHERE p.id=?", (pid,)).fetchone()
-    return project_dict(row, origin_of(request), _parse_tags(body.get("tags")))
+    return project_dict(row, origin_of(request), tags_in)
 
 
 @router.patch("/projects/{slug}")
@@ -608,7 +630,7 @@ async def patch_project(slug: str, request: Request, user: dict = Depends(curren
         sets.append("expire_action=?")
         args.append(body["expire_action"])
     if "tags" in body:
-        tags = _parse_tags(body["tags"])
+        tags = _parse_tags(body["tags"], user, _current_tags(row["id"]))
     if "collection_id" in body or "collection" in body:
         cid = body.get("collection_id", body.get("collection"))
         if cid in (None, "", 0, "0", "none", "unassigned"):
@@ -713,6 +735,9 @@ async def bulk_action(request: Request, user: dict = Depends(current_user)):
         raise HTTPException(status_code=400, detail="未选择项目")
     if action == "visibility" and str(body.get("visibility") or "") not in VISIBILITY:
         raise HTTPException(status_code=400, detail="可见性只能是 portal / link / private")
+    # 保留标签跟单个项目走同一套权限：整批拒绝，而不是悄悄跳过
+    if action in ("recommend", "unrecommend") and user.get("role") != "admin":
+        raise HTTPException(status_code=403, detail=f"「{tagspec.RECOMMEND}」标签仅管理员可设置")
     now = now_ms()
     done, skipped, expired, trimmed = 0, 0, 0, 0
     with db() as conn:
@@ -787,7 +812,7 @@ async def bulk_action(request: Request, user: dict = Depends(current_user)):
         elif action == "tag_add":
             # 批量打标签是「合并」：已有标签在前，新标签能塞几个塞几个，
             # 塞不下的记一笔 trimmed，而不是让整批因为某一个项目爆掉。
-            names = _parse_tags(body.get("tags"))
+            names = _parse_tags(body.get("tags"), user)
             cap = tag_cap()
             with db() as conn:
                 have = [
@@ -803,6 +828,30 @@ async def bulk_action(request: Request, user: dict = Depends(current_user)):
                     trimmed += 1
                     merged = merged[:cap]
                 set_tags(conn, row["id"], merged)
+        elif action in ("recommend", "unrecommend"):
+            # 推荐只有一个标签，但项目可能刚好凑满 6 个。这里不顶掉别人的标签，
+            # 记一笔 trimmed 让前端提示「先删一个标签再试」，别静默失败。
+            cap = tag_cap()
+            with db() as conn:
+                have = [
+                    r["name"]
+                    for r in conn.execute(
+                        "SELECT t.name FROM project_tags pt JOIN tags t ON t.id=pt.tag_id "
+                        "WHERE pt.project_id=? ORDER BY t.name",
+                        (row["id"],),
+                    ).fetchall()
+                ]
+                on = any(tagspec.is_recommend(n) for n in have)
+                if action == "recommend":
+                    if on:
+                        pass  # 幂等：已经推荐过，不重复加
+                    elif len(have) >= cap:
+                        trimmed += 1
+                        continue
+                    else:
+                        set_tags(conn, row["id"], have + [tagspec.RECOMMEND])
+                elif on:
+                    set_tags(conn, row["id"], [n for n in have if not tagspec.is_recommend(n)])
         else:
             raise HTTPException(status_code=400, detail="未知操作")
         done += 1

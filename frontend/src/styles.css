@@ -681,15 +681,28 @@ tbody tr.is-del td.cell-check { box-shadow: inset 3px 0 0 var(--warn); }
   font-size: 10.5px; padding: 0 6px; height: 18px; display: inline-flex; align-items: center;
   border-radius: 4px; background: rgba(var(--ink-rgb), 0.05); color: var(--ink-2); border: 1px solid var(--line);
 }
+/* 推荐是保留标签：在抽屉里也要一眼认出来，不然跟普通标签混在一起看不出区别 */
+.tag.rec { background: #ef9f27; color: #2b1a00; border-color: #ba7517; font-weight: 500; }
+.tag.rec button { color: #6b4a0a !important; }
+/* 列表标题前的常驻小金星：不悬停也能一眼看出哪条被推荐了 */
+.recstar { flex: 0 0 auto; display: inline-grid; place-items: center; width: 12px; height: 12px;
+  margin-right: 4px; color: #ef9f27; vertical-align: -1px; }
+.recstar svg { fill: currentColor; }
 
-.col-kind { width: 88px; }
+/* 操作列从 64 加宽到 96（见下），这 32px 从几列真正有余量的列匀回来，
+   别让「项目」列被挤窄——标题是本表最该看清的一列 */
+.col-kind { width: 80px; }
 .col-vis { width: 96px; }
-.col-owner { width: 112px; }
+.col-owner { width: 96px; }
 .col-views { width: 84px; }
-.col-size { width: 88px; }
-.col-ttl { width: 96px; }
+.col-size { width: 84px; }
+.col-ttl { width: 88px; }
 .col-updated { width: 92px; }
-.col-ops { width: 64px; }
+/* 操作列要塞「分享 / 星标 / 复制 / 打开」几个图标，64px 会把按钮挤到 18px
+   并往左压住「更新」列，所以给到 96px、按钮统一 24px */
+.col-ops { width: 96px; padding: 0 6px; }
+.col-ops .rowactions { gap: 4px; }
+.col-ops .rowactions .btn { width: 24px; height: 24px; }
 
 .ttl { font-size: 12.5px; font-weight: 600; font-variant-numeric: tabular-nums; color: var(--ink-2); }
 .ttl.warn { color: var(--warn); }
@@ -904,6 +917,9 @@ tr:hover .rowactions, tr:focus-within .rowactions { opacity: 1; }
 .bulkbar {
   position: fixed; left: 50%; bottom: 22px; transform: translateX(-50%);
   display: flex; align-items: center; gap: 10px; z-index: 60;
+  /* 元素越来越多（门户可见性 3 个 + 推荐 + 分组 + 续期 + 删除…），窄屏一律折行，
+     不然 fixed 居中的浮条会直接顶出右边界，右半边按钮点不到 */
+  flex-wrap: wrap; justify-content: center; max-width: calc(100vw - 24px);
   background: var(--surface-2); color: var(--ink); padding: 8px 10px 8px 14px; border-radius: 11px;
   border: 1px solid var(--line-2);
   box-shadow: var(--shadow-pop); font-size: 12.5px;
@@ -926,6 +942,14 @@ tr:hover .rowactions, tr:focus-within .rowactions { opacity: 1; }
   color: var(--ink-4);
 }
 .bulkbar .btn.vis-p { background: var(--brand); color: #fff; }
+/* 推荐按钮：金色，跟「推荐」徽章同一套颜色（深字实底，深浅主题都读得清） */
+.bulkbar .btn.recbtn { background: #ef9f27; color: #2b1a00; font-weight: 500; }
+.bulkbar .btn.recbtn:hover { background: #f5b143; color: #2b1a00; }
+/* 行内星标：已推荐时实心 + 金色 */
+.btn.starbtn.on { color: #ef9f27; }
+.btn.starbtn.on:hover { color: #f5b143; }
+.btn.starbtn:not(.on) { color: var(--ink-4); }
+.btn.starbtn:not(.on):hover { color: #ef9f27; }
 .bulkbar .btn.vis-p:hover { background: var(--brand-hover); color: #fff; }
 @media (max-width: 980px) {
   .bulkbar {

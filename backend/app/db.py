@@ -187,6 +187,23 @@ def init_db() -> None:
         _migrate_tags(conn)
         _migrate_owner(conn)
         _repair_groups(conn)
+        _migrate_tag_bar(conn)
+
+
+def _migrate_tag_bar(conn) -> None:
+    """标签条上限的旧默认值（8/12/16/24）统一改成「全部」。
+
+    这几个数字本来是「项目一多别把首屏撑长」的折中。现在标签条能横滑，
+    全部平铺也不占版面；留着旧的截断值反而让人以为有标签没显示出来。
+    只认这四个旧枚举值，手填的其它数字不动。
+    """
+    row = conn.execute(
+        "SELECT value FROM settings WHERE key='tag_bar_limit'"
+    ).fetchone()
+    if not row:
+        return
+    if str(row["value"] or "").strip() in ("8", "12", "16", "24"):
+        conn.execute("UPDATE settings SET value='0' WHERE key='tag_bar_limit'")
 
 
 def _repair_groups(conn) -> None:
@@ -534,7 +551,7 @@ def tag_bar_limit(conn: sqlite3.Connection | None = None) -> int:
                 row = c.execute(sql).fetchone()
         return tagspec.clamp_bar_limit(row["value"] if row else None)
     except sqlite3.Error:
-        return 12
+        return 0
 
 
 PORTAL_MAX_DEFAULT = 500
