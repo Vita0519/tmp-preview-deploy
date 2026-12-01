@@ -42,7 +42,7 @@ VAR_KEY_RE = re.compile(r"^--[a-z0-9-]{2,40}$")
 # 主色派生族：插件不许带，永远由 theme_accent 现算
 BRAND_KEYS = {
     "--brand", "--brand-hover", "--brand-soft", "--brand-line",
-    "--brand-deep", "--brand-light", "--brand-rgb",
+    "--brand-deep", "--brand-light", "--brand-rgb", "--brand-ink",
 }
 
 # 可选布局令牌（v2.4）：倒计时条 / 卡片圆角 / 数字字体。缺省值写在页面 CSS 的 var() 回退里，
@@ -116,6 +116,8 @@ def contrast(a: str, b: str) -> float:
 
 
 MIN_CONTRAST = 3.0
+# on_accent() 里「深字」那一侧：纯黑太硬，用近黑
+INK_ON_LIGHT = "#111318"
 
 
 def _shift_toward(c: str, target: str, canvas: str, minimum: float) -> str:
@@ -128,6 +130,15 @@ def _shift_toward(c: str, target: str, canvas: str, minimum: float) -> str:
         else:
             lo = mid
     return mix(c, target, hi)
+
+
+def on_accent(brand: str) -> str:
+    """主色底上的文字色：白字和深字谁对比度高用谁。
+
+    readable() 只保证主色对白字 ≥3:1，选到浅主色（比如石板 #94a3b8）时白字仍然吃力，
+    这时自动换成深字。以前按钮文字写死 #fff，浅主色下就糊了。
+    """
+    return "#ffffff" if contrast(brand, "#ffffff") >= contrast(brand, INK_ON_LIGHT) else INK_ON_LIGHT
 
 
 def readable(brand: str, mode: str = "dark") -> str:
@@ -357,6 +368,8 @@ def palette(accent: str | None = None, mode: str | None = None) -> dict:
         "accent": brand,
         "raw": raw,
         "adjusted": brand != raw,
+        # 主色底上的文字色（白或近黑，按对比度挑）
+        "ink": on_accent(brand),
         # hover：深底往白提（亮起=可点），浅底往黑压（classic 行为）
         "hover": mix(brand, "#ffffff", 0.10) if dark else mix(brand, "#000000", 0.12),
         # 软底：主色低透明度叠在画布上
@@ -380,6 +393,7 @@ def css_vars(accent: str | None = None) -> str:
         f"--brand-deep:{p['deep']}",
         f"--brand-light:{p['light']}",
         f"--brand-rgb:{p['rgb']}",
+        f"--brand-ink:{p['ink']}",
     ]
     for k, v in (plugin.get("vars") or {}).items():
         if k not in BRAND_KEYS:
