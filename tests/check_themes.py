@@ -66,7 +66,8 @@ def main() -> int:
     check("meta 带完整语义令牌", isinstance(th.get("vars"), dict) and "--bg" in th["vars"], list(th.get("vars", {}))[:5])
     check("meta 的 vars 不含 brand 派生族", not any(k.startswith("--brand") for k in th.get("vars", {})))
     ids = [p["id"] for p in th.get("plugins", [])]
-    check("内置黑/白两套", {"noir", "ivory"} == set(ids), ids)
+    # 内置主题会随版本增加（v2.4 加了 paper / ticker），这里只要求 noir/ivory 都在
+    check("内置含黑/白两套", {"noir", "ivory"} <= set(ids), ids)
     noir = next(p for p in th["plugins"] if p["id"] == "noir")
     ivory = next(p for p in th["plugins"] if p["id"] == "ivory")
     check("noir 是深色内置", noir["mode"] == "dark" and noir["builtin"] is True, noir)
@@ -90,7 +91,7 @@ def main() -> int:
     check("象牙画布", th.get("vars", {}).get("--bg") == IVORY_BG, th.get("vars", {}).get("--bg"))
     check("scheme 变 light", th.get("vars", {}).get("--scheme") == "light", th.get("vars", {}).get("--scheme"))
     check("主色跟随主题默认", th.get("raw") == ivory["default_accent"], th.get("raw"))
-    code, _, portal = admin.fetch("/portal")
+    code, _, portal = admin.fetch("/")
     v = root_vars(portal)
     check("门户 --bg 变浅色", v.get("bg", "").strip() == IVORY_BG, v.get("bg"))
     check("门户 --scheme=light", v.get("scheme", "").strip() == "light", v.get("scheme"))
@@ -101,7 +102,7 @@ def main() -> int:
     code, d = admin.req("PATCH", "/api/settings", {"theme_plugin": "noir"})
     th = d.get("theme") or {}
     check("切回玄夜", th.get("plugin") == "noir" and th.get("vars", {}).get("--bg") == NOIR_BG, th.get("vars", {}).get("--bg"))
-    code, _, portal = admin.fetch("/portal")
+    code, _, portal = admin.fetch("/")
     check("门户回深色", root_vars(portal).get("bg", "").strip() == NOIR_BG, root_vars(portal).get("bg"))
 
     print("[3] 主色微调照旧")
@@ -113,7 +114,7 @@ def main() -> int:
     # 极浅的主色：深色画布上要被提亮
     code, d = admin.req("PATCH", "/api/settings", {"theme_accent": "#1f2328"})
     got = (d.get("theme") or {}).get("accent") or ""
-    code2, _, portal = admin.fetch("/portal")
+    code2, _, portal = admin.fetch("/")
     v = root_vars(portal)
     check("近黑主色在深底被提亮", got != "#1f2328" and v.get("brand", "").strip() == got, [got, v.get("brand")])
 
@@ -128,7 +129,7 @@ def main() -> int:
     th = d.get("theme") or {}
     check("启用示例主题", th.get("plugin") == "aurora-example", th.get("plugin"))
     check("示例画布生效", th.get("vars", {}).get("--bg") == "#0d1021", th.get("vars", {}).get("--bg"))
-    code, _, portal = admin.fetch("/portal")
+    code, _, portal = admin.fetch("/")
     check("门户吃到示例画布", root_vars(portal).get("bg", "").strip() == "#0d1021", root_vars(portal).get("bg"))
 
     code, d = admin.req("DELETE", "/api/settings/themes/aurora-example")

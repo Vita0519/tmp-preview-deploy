@@ -69,6 +69,14 @@ export function contrast(a, b) {
 }
 
 export const MIN_CONTRAST = 3.0
+/** 主色上的「深字」一侧：纯黑太硬，用近黑（与 theme.py 的 INK_ON_LIGHT 保持一致） */
+export const INK_ON_LIGHT = '#111318'
+
+/** 主色底上的文字色：白字和深字谁对比度高用谁 */
+export function onAccent(brand) {
+  const c = normalize(brand)
+  return contrast(c, '#ffffff') >= contrast(c, INK_ON_LIGHT) ? '#ffffff' : INK_ON_LIGHT
+}
 
 /** 往 target 方向二分，直到 c 对 canvas 的对比度达标（色相不动） */
 function shiftToward(c, target, canvas, minimum) {
@@ -107,6 +115,7 @@ export function palette(accent, mode = 'dark') {
     accent: brand,
     raw,
     adjusted: brand !== raw,
+    ink: onAccent(brand),
     hover: dark ? mix(brand, '#ffffff', 0.1) : mix(brand, '#000000', 0.12),
     soft: `rgba(${r},${g},${b},${dark ? 0.14 : 0.08})`,
     line: `rgba(${r},${g},${b},${dark ? 0.38 : 0.22})`,
@@ -119,6 +128,7 @@ export function palette(accent, mode = 'dark') {
 const BRAND_VARS = [
   '--brand',
   '--brand-hover',
+  '--brand-ink',
   '--brand-soft',
   '--brand-line',
   '--brand-deep',
@@ -142,6 +152,7 @@ export function applyPalette(p) {
   const b = palette(board.accent || DEFAULT_ACCENT, mode)
   root.style.setProperty('--brand', b.accent)
   root.style.setProperty('--brand-hover', b.hover)
+  root.style.setProperty('--brand-ink', b.ink)
   root.style.setProperty('--brand-soft', b.soft)
   root.style.setProperty('--brand-line', b.line)
   root.style.setProperty('--brand-deep', b.deep)

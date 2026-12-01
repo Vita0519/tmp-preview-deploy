@@ -38,6 +38,7 @@ your-repo/
 | `--ink-rgb` `--bg-rgb` | rgba 拼色通道（悬浮层、毛玻璃都用它） |
 | `--line` `--line-2` | 描边两档 |
 | `--warn` `--warn-soft` `--warn-line` | 琥珀警示族 |
+| `--warn-grad` | 「到期后自动删除」卡片左侧警示条的渐变（默认 `linear-gradient(180deg,#fbbf24,#d97706)`） |
 | `--danger` `--danger-soft` `--danger-line` | 危险红族 |
 | `--scrim` `--glass` | 遮罩、毛玻璃顶栏 |
 | `--tip-bg` `--tip-ink`、`--toast-bg` `--toast-ink` `--toast-line` | 工具提示 / 轻提示 |
@@ -45,6 +46,25 @@ your-repo/
 | `--scroll-thumb` `--scroll-thumb-hover` | 滚动条 |
 | `--shadow-1` `--shadow-2` `--shadow-pop` `--shadow-panel` `--shadow-drawer` `--edge` | 阴影分档（`--edge` 是卡片顶部的受光高光） |
 | `--select-arrow` | select 下拉箭头（data-uri，无法用 currentColor） |
+
+### 推荐标记（v3.3+）
+
+门户里被标成「推荐」的项目会用一套金色「奖章」标记（卡片顶部金边、徽章、标签条 chip、后台列表星标）。
+它们现在也是令牌，主题可以整套换掉色相 —— 比如纸感主题换成墨绿、终端主题换成荧光绿。
+
+| 令牌 | 作用 | 默认 |
+|---|---|---|
+| `--rec` | 实底金（徽章底色 / 顶部金边 / 星标） | `#EF9F27` |
+| `--rec-hover` | 悬停亮一档 | `#F5B143` |
+| `--rec-deep` | 深金（标签条 chip 选中底色） | `#BA7517` |
+| `--rec-edge` | 更深一档（选中态描边） | `#8a5a06` |
+| `--rec-ink` | 金底上的文字 | `#2b1a00` |
+| `--rec-ink-soft` | 金底上次要文字（chip 的 ×） | `#6b4a0a` |
+| `--rec-ink-on` | 深金底上的文字 | `#fff6e2` |
+| `--rec-rgb` | 半透明金用的 rgb 通道（边框、呼吸光晕） | `239,159,39` |
+
+> 想让推荐标记**跟着主题走**就覆盖这几个键；想让它**永远是金色**（作为全站统一的奖章语义）就一个都不写，
+> 缺省回落到下面的默认值，跟以前完全一样。
 
 ### 可选布局令牌（v2.4+）
 
@@ -63,9 +83,11 @@ your-repo/
 
 内置示例：`ticker`（刻度，深色）、`paper`（纸感，浅色）。剩余 <2 小时的倒计时条会缓慢呼吸（尊重"减少动态效果"）。
 
-> `--brand` `--brand-hover` `--brand-soft` `--brand-line` `--brand-deep` `--brand-light` `--brand-rgb`
+> `--brand` `--brand-hover` `--brand-ink` `--brand-soft` `--brand-line` `--brand-deep` `--brand-light` `--brand-rgb`
 > **不进清单**：它们由用户主色（`default_accent` 或用户微调值）按 `mode` 实时派生，
 > 清单里写了也会被忽略。深浅两把尺子保证主色在按钮（白字）和画布（文字/徽标）上都 ≥3:1。
+> `--brand-ink` 是「主色底上的文字色」，会自动在白与近黑之间挑对比度高的那个 ——
+> 所以浅主色（比如石板 `#94a3b8`）上按钮文字会自动变深，不会糊成一片。
 
 ## 发布与分享
 

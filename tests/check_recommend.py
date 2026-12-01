@@ -178,7 +178,7 @@ with TestClient(app) as c:
     # 金色标记必须走 border-top：伪元素是 2px 高的盒子，套 12px 圆角会被钳成直角，
     # 两端就探出卡片轮廓（线上就是这么露的直角尖）
     check("金边走 border-top（贴着圆角，不用伪元素）",
-          "border-top:2px solid #EF9F27" in page and ".card.rec::after" not in page)
+          "border-top:2px solid var(--rec" in page and ".card.rec::after" not in page)
     check("__REC__ 占位符已被替换", "__REC__" not in page)
     check("标签条上限已下发 0（全量渲染）", "BAR_LIMIT=0" in page, page[page.find("BAR_LIMIT="):][:24])
     check("排序比较里用了推荐标记", "dataset.rec" in page)

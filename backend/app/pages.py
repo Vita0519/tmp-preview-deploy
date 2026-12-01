@@ -53,8 +53,8 @@ def brand_mark(accent: str | None = None, size: int = 30) -> str:
     return (
         f'<svg class="mark" viewBox="0 0 32 32" width="{size}" height="{size}" aria-hidden="true">'
         f'<rect width="32" height="32" rx="8" fill="{p["accent"]}"/>'
-        f'<path fill="#f4f7ff" d="M10.4 8.2H21.6L17.4 15.3H14.6Z"/>'
-        f'<path fill="#f4f7ff" d="M14.6 16.7H17.4L21.6 23.8H10.4Z"/></svg>'
+        f'<path fill="var(--brand-ink,#f4f7ff)" d="M10.4 8.2H21.6L17.4 15.3H14.6Z"/>'
+        f'<path fill="var(--brand-ink,#f4f7ff)" d="M14.6 16.7H17.4L21.6 23.8H10.4Z"/></svg>'
     )
 
 
@@ -160,7 +160,7 @@ transition:background .16s,border-color .16s,transform .16s}}
 .btn svg{{display:block;flex:0 0 auto}}
 .btn:hover{{background:var(--surface-2,#1a1e25);border-color:rgba(var(--ink-rgb),.26)}}
 .btn:active{{transform:translateY(1px)}}
-.btn.primary{{background:var(--brand);border-color:transparent;color:#fff;box-shadow:inset 0 1px 0 rgba(255,255,255,.14)}}
+.btn.primary{{background:var(--brand);border-color:transparent;color:var(--brand-ink,#fff);box-shadow:inset 0 1px 0 rgba(255,255,255,.14)}}
 .btn.primary:hover{{background:var(--brand-hover)}}
 .btn.ghost{{border-color:transparent;background:transparent;color:var(--ink-2,#a1a5aa)}}
 .btn.ghost:hover{{background:rgba(var(--ink-rgb),.07);border-color:transparent}}
@@ -351,16 +351,16 @@ scroll-behavior:smooth;-webkit-overflow-scrolling:touch}
 border:1px solid rgba(var(--ink-rgb),.1);background:rgba(var(--ink-rgb),.06);color:var(--ink-2,#a1a5aa);font:600 11px/1 inherit;
 cursor:pointer;transition:.16s;white-space:nowrap}
 .tagsbar button:hover{background:rgba(var(--ink-rgb),.11);color:var(--ink,#e8eaf0)}
-.tagsbar button.on{background:var(--brand);border-color:var(--brand);color:#fff}
+.tagsbar button.on{background:var(--brand);border-color:var(--brand);color:var(--brand-ink,#fff)}
 .tagsbar button.tball{background:var(--surface,#14171d);border-color:rgba(var(--ink-rgb),.14);color:var(--ink-2,#a1a5aa);padding:0 9px}
 .tagsbar button.tball:hover{background:rgba(var(--ink-rgb),.1);color:var(--ink,#e8eaf0)}
 .tagsbar button.tball.on{background:var(--brand-soft);border-color:rgba(var(--brand-rgb),.42);color:var(--brand)}
 .tagsbar button.tmore{background:transparent;border:1px dashed rgba(var(--ink-rgb),.24);color:var(--ink-3,#757a7e);cursor:help}
 .tagsbar button.tmore:hover{background:transparent;color:var(--ink-3,#757a7e)}
 /* 推荐 chip 钉在第一位：实底金 + 深棕字，跟普通灰色 chip 一眼分得开 */
-.tagsbar button.rectag{background:#EF9F27;border-color:#BA7517;color:#2b1a00;font-weight:700}
-.tagsbar button.rectag:hover{background:#F5B143;color:#2b1a00}
-.tagsbar button.rectag.on{background:#BA7517;border-color:#8a5a06;color:#fff6e2}
+.tagsbar button.rectag{background:var(--rec,#EF9F27);border-color:var(--rec-deep,#BA7517);color:var(--rec-ink,#2b1a00);font-weight:700}
+.tagsbar button.rectag:hover{background:var(--rec-hover,#F5B143);color:var(--rec-ink,#2b1a00)}
+.tagsbar button.rectag.on{background:var(--rec-deep,#BA7517);border-color:var(--rec-edge,#8a5a06);color:var(--rec-ink-on,#fff6e2)}
 .grid{display:grid;gap:12px;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));align-items:stretch;
 padding-top:14px;margin-bottom:18px}
 .grid[hidden]{display:none}
@@ -390,28 +390,28 @@ border:1px solid rgba(var(--ink-rgb),.09);white-space:nowrap;max-width:100%;over
 /* ---------- 推荐标签（保留标签，只有管理员能打） ----------
    金色是「奖章」语义，跟品牌色分开：实底金 + 深棕字，深浅主题下都能读，
    不去猜当前主题是亮是暗。卡片的金色标记走顶部边框，两个伪元素都不占。 */
-.card.rec,.row.rec{border-color:rgba(239,159,39,.42);border-top:2px solid #EF9F27}
+.card.rec,.row.rec{border-color:rgba(var(--rec-rgb,239,159,39),.42);border-top:2px solid var(--rec,#EF9F27)}
 /* 金色标记走「实心 2px 顶部边框」，不用伪元素：2px 高的伪元素套 12px 圆角会被浏览器
    钳成直角，两端直接探出卡片的圆角轮廓（圆角处露出两个直角尖）。换成 border-top 之后
    弧线由 border-radius 自己算，永远贴着轮廓。左边那条 3px 是「即将到期删除」的警告条
    （.card.del::before），在 11px 处起，跟顶部边框不抢位置。 */
-.card.rec:hover{border-color:rgba(239,159,39,.68);border-top-color:#f5b143}
-.row.rec:hover{border-color:rgba(239,159,39,.68);border-top-color:#f5b143}
+.card.rec:hover{border-color:rgba(var(--rec-rgb,239,159,39),.68);border-top-color:var(--rec-hover,#f5b143)}
+.row.rec:hover{border-color:rgba(var(--rec-rgb,239,159,39),.68);border-top-color:var(--rec-hover,#f5b143)}
 .card.rec.aura{animation:recaura 3.4s ease-in-out infinite}
 /* 呼吸光晕：1px 描边从 16% 亮到 42%，外面浮一圈 10px 模糊金雾（谷底完全透明）。
    幅度是量出来的：初版 12%→26%、没有外圈，平均像素差只有 2/255，肉眼等于没动；
    调到 58% + 14px/34% 又太抢；现在这档约 5/255，偏弱偏强都只需动这两个数。 */
 @keyframes recaura{
-0%,100%{box-shadow:0 0 0 1px rgba(239,159,39,.16),0 0 8px 0 rgba(239,159,39,0),
-0 6px 16px -12px rgba(239,159,39,.24)}
-50%{box-shadow:0 0 0 1px rgba(239,159,39,.42),0 0 10px 1px rgba(239,159,39,.22),
-0 10px 26px -10px rgba(239,159,39,.62)}}
+0%,100%{box-shadow:0 0 0 1px rgba(var(--rec-rgb,239,159,39),.16),
+0 0 8px 0 rgba(var(--rec-rgb,239,159,39),0),0 6px 16px -12px rgba(var(--rec-rgb,239,159,39),.24)}
+50%{box-shadow:0 0 0 1px rgba(var(--rec-rgb,239,159,39),.42),
+0 0 10px 1px rgba(var(--rec-rgb,239,159,39),.22),0 10px 26px -10px rgba(var(--rec-rgb,239,159,39),.62)}}
 @media (prefers-reduced-motion:reduce){.card.rec.aura{animation:none}}
 .recbadge{flex:0 0 auto;display:inline-flex;align-items:center;gap:3px;height:15px;padding:0 5px;
-border-radius:5px;background:#EF9F27;color:#2b1a00;font-size:10px;font-weight:700;letter-spacing:.02em;
+border-radius:5px;background:var(--rec,#EF9F27);color:var(--rec-ink,#2b1a00);font-size:10px;font-weight:700;letter-spacing:.02em;
 white-space:nowrap}
 .recbadge svg{width:8px;height:8px;display:block;flex:0 0 auto}
-.recstar{flex:0 0 auto;display:inline-block;width:11px;height:11px;color:#EF9F27;vertical-align:-1px}
+.recstar{flex:0 0 auto;display:inline-block;width:11px;height:11px;color:var(--rec,#EF9F27);vertical-align:-1px}
 .recstar svg{width:100%;height:100%;display:block}
 .foot{margin-top:auto;padding-top:10px}
 .cdrow{display:flex;align-items:baseline;gap:5px;margin-bottom:6px}
@@ -438,7 +438,7 @@ letter-spacing:.01em;white-space:nowrap;flex:0 0 auto}
 .card.del:hover,.row.del:hover{border-color:rgba(245,158,11,.55);
 box-shadow:0 16px 36px -20px rgba(245,158,11,.28)}
 .card.del::before,.row.del::before{content:'';position:absolute;left:-1px;top:11px;bottom:11px;width:3px;
-border-radius:0 3px 3px 0;background:linear-gradient(180deg,#fbbf24,#d97706)}
+border-radius:0 3px 3px 0;background:var(--warn-grad,linear-gradient(180deg,#fbbf24,#d97706))}
 .card.del .track > i{background:var(--warn)}
 /* 访问圆环：整张卡片的右上角。已完成段跟主色走（原来用墨色，换主题时纹丝不动，
    跟卡片底部的主色倒计时条放一起很割裂）；未走完的轨道仍用淡墨，不抢戏 */
@@ -528,7 +528,7 @@ align-items:center;justify-content:center;font-variant-numeric:tabular-nums;
 transition:color .16s,border-color .16s,background .16s}
 .pgbtn:hover:not(:disabled):not(.on){color:var(--brand);border-color:var(--brand-line);background:rgba(var(--brand-rgb),.12)}
 .pgbtn:disabled{opacity:.4;cursor:not-allowed}
-.pgbtn.on{background:var(--brand);border-color:transparent;color:#fff;box-shadow:inset 0 1px 0 rgba(255,255,255,.14)}
+.pgbtn.on{background:var(--brand);border-color:transparent;color:var(--brand-ink,#fff);box-shadow:inset 0 1px 0 rgba(255,255,255,.14)}
 .pgbtn.nav{padding:0 11px}
 .pgbtn.gap{min-width:14px;border-color:transparent;background:transparent;color:var(--ink-4,#4d5357);
 cursor:default;padding:0}
@@ -1396,7 +1396,7 @@ h1{{font-size:16px;margin:14px 0 6px;letter-spacing:-.01em}}
 p{{color:var(--ink-3,#757a7e);font-size:13px;line-height:1.6;margin:0 0 18px}}
 a{{display:inline-flex;align-items:center;height:32px;padding:0 14px;border-radius:8px;background:var(--brand);
 box-shadow:inset 0 1px 0 rgba(255,255,255,.14);
-color:#fff;font-size:12.5px;font-weight:600}}
+color:var(--brand-ink,#fff);font-size:12.5px;font-weight:600}}
 </style></head><body><div class="box">
 {brand_mark(theme.current(), 38)}
 <div class="code">{code}</div><h1>{escape(title)}</h1><p>{escape(desc)}</p><a href="{escape(back)}">返回</a>

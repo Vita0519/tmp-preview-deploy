@@ -33,13 +33,13 @@ def hex2rgb(h):
 
 
 def brand_vars(body: str) -> dict:
-    m = re.search(r":root\{--brand:([^;]+);--brand-hover:([^;]+);--brand-soft:([^;]+);"
-                  r"--brand-line:([^;]+);--brand-deep:([^;]+);--brand-light:([^;]+);"
-                  r"--brand-rgb:([0-9,]+)", body)
-    if not m:
-        return {}
-    keys = ("brand", "hover", "soft", "line", "deep", "light", "rgb")
-    return dict(zip(keys, [x.strip() for x in m.groups()]))
+    # 顺序不再写死：v3.3 起了 --brand-ink，以后还会加，按「键:值」逐个抓更稳
+    scope = body[body.find(":root{"):] if ":root{" in body else body
+    scope = scope[: scope.find("}")] if "}" in scope else scope
+    out = {}
+    for key, val in re.findall(r"--brand(?:-([a-z]+))?:([^;}]+)", scope):
+        out[key or "brand"] = val.strip()
+    return out
 
 
 def neutral_vars(body: str) -> dict:

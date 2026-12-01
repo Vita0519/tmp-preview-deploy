@@ -55,7 +55,7 @@
   --select-arrow: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6'%3E%3Cpath d='M1 1l4 4 4-4' stroke='%23a1a5aa' stroke-width='1.6' fill='none' stroke-linecap='round'/%3E%3C/svg%3E");
   /* 主色族：由 theme.js / theme.py 按用户主色派生，这里只放兜底 */
   --brand: #2563eb;
-  --brand-hover: #27847c;
+  --brand-hover: #3b70ec;
   --brand-soft: rgba(37, 99, 235, 0.14);
   --brand-line: rgba(37, 99, 235, 0.38);
 
@@ -417,11 +417,11 @@ p { margin: 0; }
 .btn:disabled { opacity: 0.5; cursor: not-allowed; transform: none; }
 
 .btn.primary {
-  background: var(--brand); border-color: transparent; color: #fff;
+  background: var(--brand); border-color: transparent; color: var(--brand-ink, #fff);
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14), 0 4px 14px -6px rgba(var(--brand-rgb), 0.55);
 }
 .btn.primary:hover {
-  background: var(--brand-hover); border-color: transparent; color: #fff;
+  background: var(--brand-hover); border-color: transparent; color: var(--brand-ink, #fff);
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.16), 0 6px 18px -6px rgba(var(--brand-rgb), 0.65);
 }
 
@@ -590,7 +590,8 @@ select.field { cursor: pointer; padding-right: 26px; appearance: none;
   border-color: rgba(var(--brand-rgb), 0.42);
   background: var(--brand-soft);
 }
-.chip.chipclear:hover { color: #fff; background: var(--brand); border-color: var(--brand); }
+.chip.chipclear:hover { color: var(--brand-ink, #fff); background: var(--brand);
+  border-color: var(--brand); }
 .chip {
   display: inline-flex; align-items: center; gap: 5px;
   height: 24px; padding: 0 9px; border-radius: 999px;
@@ -682,11 +683,12 @@ tbody tr.is-del td.cell-check { box-shadow: inset 3px 0 0 var(--warn); }
   border-radius: 4px; background: rgba(var(--ink-rgb), 0.05); color: var(--ink-2); border: 1px solid var(--line);
 }
 /* 推荐是保留标签：在抽屉里也要一眼认出来，不然跟普通标签混在一起看不出区别 */
-.tag.rec { background: #ef9f27; color: #2b1a00; border-color: #ba7517; font-weight: 500; }
-.tag.rec button { color: #6b4a0a !important; }
+.tag.rec { background: var(--rec, #ef9f27); color: var(--rec-ink, #2b1a00);
+  border-color: var(--rec-deep, #ba7517); font-weight: 500; }
+.tag.rec button { color: var(--rec-ink-soft, #6b4a0a) !important; }
 /* 列表标题前的常驻小金星：不悬停也能一眼看出哪条被推荐了 */
 .recstar { flex: 0 0 auto; display: inline-grid; place-items: center; width: 12px; height: 12px;
-  margin-right: 4px; color: #ef9f27; vertical-align: -1px; }
+  margin-right: 4px; color: var(--rec, #ef9f27); vertical-align: -1px; }
 .recstar svg { fill: currentColor; }
 
 /* 操作列从 64 加宽到 96（见下），这 32px 从几列真正有余量的列匀回来，
@@ -941,16 +943,16 @@ tr:hover .rowactions, tr:focus-within .rowactions { opacity: 1; }
   font-style: normal; font-size: 11.5px; letter-spacing: 0.02em;
   color: var(--ink-4);
 }
-.bulkbar .btn.vis-p { background: var(--brand); color: #fff; }
+.bulkbar .btn.vis-p { background: var(--brand); color: var(--brand-ink, #fff); }
 /* 推荐按钮：金色，跟「推荐」徽章同一套颜色（深字实底，深浅主题都读得清） */
-.bulkbar .btn.recbtn { background: #ef9f27; color: #2b1a00; font-weight: 500; }
-.bulkbar .btn.recbtn:hover { background: #f5b143; color: #2b1a00; }
+.bulkbar .btn.recbtn { background: var(--rec, #ef9f27); color: var(--rec-ink, #2b1a00); font-weight: 500; }
+.bulkbar .btn.recbtn:hover { background: var(--rec-hover, #f5b143); color: var(--rec-ink, #2b1a00); }
 /* 行内星标：已推荐时实心 + 金色 */
-.btn.starbtn.on { color: #ef9f27; }
-.btn.starbtn.on:hover { color: #f5b143; }
+.btn.starbtn.on { color: var(--rec, #ef9f27); }
+.btn.starbtn.on:hover { color: var(--rec-hover, #f5b143); }
 .btn.starbtn:not(.on) { color: var(--ink-4); }
-.btn.starbtn:not(.on):hover { color: #ef9f27; }
-.bulkbar .btn.vis-p:hover { background: var(--brand-hover); color: #fff; }
+.btn.starbtn:not(.on):hover { color: var(--rec, #ef9f27); }
+.bulkbar .btn.vis-p:hover { background: var(--brand-hover); color: var(--brand-ink, #fff); }
 @media (max-width: 980px) {
   .bulkbar {
     left: 12px; right: 12px; transform: none; bottom: 12px;
