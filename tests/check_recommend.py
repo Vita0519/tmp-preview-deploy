@@ -165,13 +165,20 @@ with TestClient(app) as c:
     c.post("/api/projects/bulk", headers=AH, json={"slugs": ["a-rec"], "action": "recommend"})
     page = c.get("/").text
     check("门户里推荐项目带 data-rec=1", 'data-rec="1"' in page)
-    check("卡片有金色徽章样式", 'class="card rec"' in page and "recbadge" in page)
+    check("卡片有金色徽章样式", 'class="card rec aura"' in page and "recbadge" in page,
+          page[page.find('class="card'):][:40])
+    # aura 是光晕动画的开关：CSS 里写了 .card.rec.aura，类名漏拼就永远不动
+    check("卡片带 aura 类（光晕才会跑）", 'class="card rec aura"' in page)
     check("列表行也有推荐类", 'class="row rec"' in page)
     check("普通标签区不再重复显示推荐",
           page.count(">推荐</span>") == page.count('class="recbadge"'),
           (page.count(">推荐</span>"), page.count('class="recbadge"')))
     check("推荐仍在 data-tags 里（筛选和搜索要命中）", f'{REC}' in page and "data-tags=" in page)
     check("标签条有推荐专属样式", "rectag" in page)
+    # 金色标记必须走 border-top：伪元素是 2px 高的盒子，套 12px 圆角会被钳成直角，
+    # 两端就探出卡片轮廓（线上就是这么露的直角尖）
+    check("金边走 border-top（贴着圆角，不用伪元素）",
+          "border-top:2px solid #EF9F27" in page and ".card.rec::after" not in page)
     check("__REC__ 占位符已被替换", "__REC__" not in page)
     check("标签条上限已下发 0（全量渲染）", "BAR_LIMIT=0" in page, page[page.find("BAR_LIMIT="):][:24])
     check("排序比较里用了推荐标记", "dataset.rec" in page)

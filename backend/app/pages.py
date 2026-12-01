@@ -389,18 +389,23 @@ border:1px solid rgba(var(--ink-rgb),.09);white-space:nowrap;max-width:100%;over
 .tag.more{background:rgba(var(--ink-rgb),.09);color:var(--ink-3,#757a7e);cursor:help;padding:2px 5px}
 /* ---------- 推荐标签（保留标签，只有管理员能打） ----------
    金色是「奖章」语义，跟品牌色分开：实底金 + 深棕字，深浅主题下都能读，
-   不去猜当前主题是亮是暗。::before 留给「即将到期」的警告条，这里用 ::after。 */
-.card.rec,.row.rec{border-color:rgba(239,159,39,.42)}
-/* 金色标记走顶部 2px 线：左边那条 3px 是「即将到期删除」的警告条（.card.del::before），
-   两个同时出现时不能抢同一个位置，否则到期警告会被金色盖掉。 */
-.card.rec::after,.row.rec::after{content:'';position:absolute;left:0;right:0;top:0;height:2px;
-border-radius:var(--card-radius,12px) var(--card-radius,12px) 0 0;background:#EF9F27}
-.row.rec::after{border-radius:8px 8px 0 0}
-.card.rec:hover{border-color:rgba(239,159,39,.68)}
-.card.rec.aura{animation:recaura 3.6s ease-in-out infinite}
+   不去猜当前主题是亮是暗。卡片的金色标记走顶部边框，两个伪元素都不占。 */
+.card.rec,.row.rec{border-color:rgba(239,159,39,.42);border-top:2px solid #EF9F27}
+/* 金色标记走「实心 2px 顶部边框」，不用伪元素：2px 高的伪元素套 12px 圆角会被浏览器
+   钳成直角，两端直接探出卡片的圆角轮廓（圆角处露出两个直角尖）。换成 border-top 之后
+   弧线由 border-radius 自己算，永远贴着轮廓。左边那条 3px 是「即将到期删除」的警告条
+   （.card.del::before），在 11px 处起，跟顶部边框不抢位置。 */
+.card.rec:hover{border-color:rgba(239,159,39,.68);border-top-color:#f5b143}
+.row.rec:hover{border-color:rgba(239,159,39,.68);border-top-color:#f5b143}
+.card.rec.aura{animation:recaura 3.4s ease-in-out infinite}
+/* 呼吸光晕：1px 描边从 16% 亮到 42%，外面浮一圈 10px 模糊金雾（谷底完全透明）。
+   幅度是量出来的：初版 12%→26%、没有外圈，平均像素差只有 2/255，肉眼等于没动；
+   调到 58% + 14px/34% 又太抢；现在这档约 5/255，偏弱偏强都只需动这两个数。 */
 @keyframes recaura{
-0%,100%{box-shadow:0 0 0 1px rgba(239,159,39,.12),0 8px 20px -14px rgba(239,159,39,.45)}
-50%{box-shadow:0 0 0 1px rgba(239,159,39,.26),0 10px 26px -12px rgba(239,159,39,.72)}}
+0%,100%{box-shadow:0 0 0 1px rgba(239,159,39,.16),0 0 8px 0 rgba(239,159,39,0),
+0 6px 16px -12px rgba(239,159,39,.24)}
+50%{box-shadow:0 0 0 1px rgba(239,159,39,.42),0 0 10px 1px rgba(239,159,39,.22),
+0 10px 26px -10px rgba(239,159,39,.62)}}
 @media (prefers-reduced-motion:reduce){.card.rec.aura{animation:none}}
 .recbadge{flex:0 0 auto;display:inline-flex;align-items:center;gap:3px;height:15px;padding:0 5px;
 border-radius:5px;background:#EF9F27;color:#2b1a00;font-size:10px;font-weight:700;letter-spacing:.02em;
@@ -1136,7 +1141,8 @@ def portal_page(
         card_cls = "card del" if dele else "card"
         row_cls = "row del" if dele else "row"
         if rec:
-            card_cls += " rec"
+            # aura 才会触发呼吸光晕；漏了这一截 CSS 里的 .card.rec.aura 就是死规则
+            card_cls += " rec aura"
             row_cls += " rec"
         rec_badge = (
             f'<span class="recbadge">{REC_STAR}{tagspec.RECOMMEND}</span>' if rec else ""
