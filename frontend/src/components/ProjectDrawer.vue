@@ -266,12 +266,18 @@ async function purgeShares() {
 }
 
 const tagFull = computed(() => (detail.value?.tags?.length || 0) >= store.tagRules.max_per_project)
+const isAdmin = computed(() => store.user?.role === 'admin')
+// 保留标签名由服务端下发，前端不另抄一份
+const recTag = computed(() => store.tagRules.recommend || '推荐')
 
 async function addTag() {
   const raw = tagDraft.value.trim()
   if (!raw) return
   const { tag, error } = checkOneTag(raw, store.tagRules)
   if (error) return toast(error, 'err')
+  if (!isAdmin.value && tag === recTag.value) {
+    return toast(`「${recTag.value}」标签仅管理员可设置`, 'err')
+  }
   const tags = detail.value.tags || []
   if (tags.includes(tag)) {
     tagDraft.value = ''
@@ -285,6 +291,9 @@ async function addTag() {
 }
 
 async function removeTag(name) {
+  if (!isAdmin.value && name === recTag.value) {
+    return toast(`「${recTag.value}」标签仅管理员可设置`, 'err')
+  }
   const tags = (detail.value.tags || []).filter((t) => t !== name)
   await patch({ tags }, '标签已更新')
 }
@@ -478,7 +487,7 @@ onMounted(async () => {
             </span>
           </h4>
           <div style="display: flex; gap: 5px; flex-wrap: wrap; align-items: center">
-            <span v-for="t in detail.tags" :key="t" class="tag">
+            <span v-for="t in detail.tags" :key="t" class="tag" :class="{ rec: t === recTag }">
               {{ t }}
               <button
                 style="border: 0; background: none; padding: 0 0 0 4px; color: var(--ink-4); cursor: pointer; font-size: 11px"

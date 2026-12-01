@@ -1,6 +1,8 @@
 """数据库行 → API 结构（带倒计时等派生字段）。"""
 import time
 
+from . import tagspec
+
 
 def now_ms() -> int:
     return int(time.time() * 1000)
@@ -66,6 +68,8 @@ def project_dict(row, origin: str = "", tags: list[str] | None = None) -> dict:
         "updated_at": row["updated_at"],
         "last_viewed_at": row["last_viewed_at"],
         "tags": tags or [],
+        # 「推荐」是保留标签，前端不必自己比字符串；列表/详情都用这一个字段
+        "recommend": any(tagspec.is_recommend(t) for t in (tags or [])),
         "collection": collection,
         "share_enabled": share_on,
         "share_ttl_days": share_ttl,

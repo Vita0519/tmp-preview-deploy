@@ -338,7 +338,7 @@ async function load() {
     form.portal_cols = d.portal_cols ?? 0
     if (d.site_icon) siteIcon.value = d.site_icon
     form.tag_max = d.tags?.max_per_project ?? 6
-    form.tag_bar = d.tags?.bar_limit ?? 12
+    form.tag_bar = d.tags?.bar_limit ?? 0
     const th = d.theme || {}
     plugins.value = Array.isArray(th.plugins) ? th.plugins : []
     pluginKey.value = th.plugin || 'noir'
@@ -673,8 +673,8 @@ const tagInfo = computed(
       separators: ', ， 、 ; ； 和空格',
     }
 )
-// 标签条显示数量：0 = 全部（服务端还会按 bar_limit_max 封顶）
-const BAR_OPTS = [8, 12, 16, 24, 0]
+// 标签条显示数量：0 = 全部（默认；服务端还会按 bar_limit_max 封顶）
+const BAR_OPTS = [0, 8, 12, 16, 24]
 const tagPct = computed(() =>
   Math.min(100, Math.round((tagInfo.value.used / Math.max(1, tagInfo.value.pool_max)) * 100))
 )
@@ -1146,8 +1146,8 @@ onUnmounted(() => {
                 </label>
               </div>
               <span class="hint">
-                标签条按被引用的次数从多到少排，只放常用的前几个，剩下的折成「还有 N 个」；
-                选「全部」则不限制（最多 {{ tagInfo.bar_limit_max || 40 }} 个）。调小后新建项目时超出直接提示，不会静默截断
+                默认「全部」：标签条一行平铺、左右滑动查看，按被引用次数从多到少排。
+                调小后超出的标签折成「还有 N 个」不显示（「推荐」永远排第一，不占这个数量）
               </span>
             </div>
 

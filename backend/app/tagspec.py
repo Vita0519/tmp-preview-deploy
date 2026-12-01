@@ -13,6 +13,7 @@
 | 去重 | 归一化后去重、保序 | `Vue` / `vue` / `VUE` 是同一个 |
 | 归一化 | 全角转半角、英文转小写 | 避免同一标签出现多个写法 |
 | 全站标签池 | 300 个 | 池满只能复用已有标签；无引用的标签会被回收 |
+| 保留标签 | 「推荐」 | 只有管理员能加/摘；门户上钉第一位、渲染成金色徽章 |
 
 `clean()` 只做纯字符串校验（不碰库），`set_tags()` 里再做一次池上限检查。
 """
@@ -25,7 +26,11 @@ import unicodedata
 MAX_TAGS = 6          # 每个项目最多几个标签（硬上限；设置页可往小调）
 MAX_LEN = 12          # 单个标签最多几个字符（中文按 1 个算）
 POOL_MAX = 300        # 全站不同标签总数上限
-BAR_MAX = 40          # 门户标签条最多显示几个（0 = 全部，硬上限就是它）
+BAR_MAX = POOL_MAX    # 门户标签条最多显示几个（0 = 全部）；上限就是池子大小，横滑装得下
+
+# 保留标签：只有管理员能打/摘，门户上钉在最前并渲染成金色徽章。
+# 用标签而不是加一列 pinned，是为了不动表结构——备份/恢复天然兼容。
+RECOMMEND = "推荐"
 
 # 分隔符：半角/全角逗号、顿号、分号、空白
 SEP = re.compile(r"[,，、;；\s]+")
@@ -93,14 +98,28 @@ def clamp_max_tags(raw: object) -> int:
 
 
 def clamp_bar_limit(raw: object) -> int:
-    """门户标签条显示数量：0（全部）或 4–BAR_MAX。"""
+    """门户标签条显示数量：0（全部）或 4–BAR_MAX。默认全部。"""
     try:
         n = int(float(str(raw).strip()))
     except (TypeError, ValueError):
-        return 12
+        return 0
     if n <= 0:
         return 0
     return max(4, min(BAR_MAX, n))
+
+
+def is_recommend(name: object) -> bool:
+    """是不是保留的「推荐」标签（按归一化后比较，全角/大小写/空白都算同一个）。"""
+    return normalize_name(name) == RECOMMEND
+
+
+def recommend_changed(old: object, new: object) -> bool:
+    """比对两份标签列表：只关心「推荐」是有还是无，中间夹了什么别的标签都不算变化。
+
+    用差集判断而不是「new 里含推荐就拒」——抽屉保存时提交的是全量标签，
+    成员编辑一个管理员已经推荐过的项目会把「推荐」原样带回，那不是改动。
+    """
+    return any(is_recommend(x) for x in split(old)) != any(is_recommend(x) for x in split(new))
 
 
 def rules(max_per_project: int | None = None, bar_limit: int | None = None) -> dict:
@@ -110,8 +129,9 @@ def rules(max_per_project: int | None = None, bar_limit: int | None = None) -> d
         "max_per_project_cap": MAX_TAGS,
         "max_len": MAX_LEN,
         "pool_max": POOL_MAX,
-        "bar_limit": 12 if bar_limit is None else clamp_bar_limit(bar_limit),
+        "bar_limit": 0 if bar_limit is None else clamp_bar_limit(bar_limit),
         "bar_limit_max": BAR_MAX,
+        "recommend_tag": RECOMMEND,
         "allowed": "中英文、数字与 + # . - _",
         "separators": ", ， 、 ; ； 和空格",
         "note": "全角自动转半角、英文统一小写，重名标签会合并",
