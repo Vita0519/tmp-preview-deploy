@@ -168,6 +168,18 @@ async def change_password(request: Request, user: dict = Depends(current_user)):
         row = conn.execute("SELECT password_hash FROM users WHERE id=?", (user["id"],)).fetchone()
     if not row or not verify_password(old, row["password_hash"]):
         raise HTTPException(status_code=403, detail="原密码不正确")
+
+    # 改密码的语义 = 把之前发出去的通行证全部作废，只留当前这台设备。
+    # 以前只换 password_hash 不动 sessions，于是「密码泄露 → 改密码」等于没改：
+    # 攻击者的 Cookie 还能一直用到过期（默认 7 天）。这里补上。
+    # 用 API Key 调的（没有 Cookie）就全删，反正 Key 存在 users 表里，不受影响。
+    cur_token = request.cookies.get(config.COOKIE_NAME) or ""
     with db() as conn:
         conn.execute("UPDATE users SET password_hash=? WHERE id=?", (hash_password(new), user["id"]))
-    return {"ok": True}
+        if cur_token:
+            revoked = conn.execute(
+                "DELETE FROM sessions WHERE user_id=? AND token<>?", (user["id"], cur_token)
+            ).rowcount
+        else:
+            revoked = conn.execute("DELETE FROM sessions WHERE user_id=?", (user["id"],)).rowcount
+    return {"ok": True, "revoked": revoked}

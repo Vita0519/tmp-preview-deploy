@@ -53,6 +53,9 @@ docker compose logs -f preview  # 没设密码时，日志会打印初始管理�
 
 打开 `http://<机器IP>:8080`，用 `.env` 里的 `ADMIN_USERNAME` / `ADMIN_PASSWORD` 登录。
 
+> `ADMIN_PASSWORD` 只在**第一次建库**时读取，之后改它不会覆盖已有账号。忘了密码用容器内命令救：
+> `docker exec -it tmp-preview python /app/backend/tools/reset_pw.py`（详见 README「忘记管理员密码？」）。
+
 > 拉不动 ghcr：把 compose 里的 `image:` 注释掉、取消 `build:` 段，改 `docker compose up -d --build` 本地构建。
 
 ### 二、飞牛 fnOS 应用包（.fpk）

@@ -147,7 +147,8 @@ async function act(item, body, msg) {
     if (d.password || d.api_key) {
       created.value = { username: item.username, password: d.password, api_key: d.api_key }
     }
-    toast(msg)
+    // msg 允许传函数，好把「顺带退出了几处登录」这种只有后端知道的数字带上
+    toast(typeof msg === 'function' ? msg(d) : msg)
     load()
   } catch (e) {
     toast(e.message || '操作失败', 'err')
@@ -157,11 +158,14 @@ async function act(item, body, msg) {
 async function resetPassword(item) {
   const ok = await confirmAction({
     title: '重置密码',
-    message: `将为「${item.display_name}」生成新的随机密码，旧密码立即失效。`,
+    message: `将为「${item.display_name}」生成新的随机密码，旧密码与已登录的会话都会立即失效，需要重新登录。`,
     confirmText: '重置',
     danger: true,
   })
-  if (ok) act(item, { password: crypto.randomUUID().replace(/-/g, '').slice(0, 12) }, '密码已重置')
+  if (ok) {
+    act(item, { password: crypto.randomUUID().replace(/-/g, '').slice(0, 12) },
+      (d) => (d.revoked ? `密码已重置，已退出 ${d.revoked} 处登录` : '密码已重置'))
+  }
 }
 
 async function rotateKey(item) {
