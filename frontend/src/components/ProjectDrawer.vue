@@ -353,7 +353,7 @@ onMounted(async () => {
 </script>
 
 <template>
-  <div class="scrim" @click="emit('close')" />
+  <div class="scrim drawer-scrim" @click="emit('close')" />
   <aside class="drawer" @keydown.esc="emit('close')">
     <div v-if="loading" class="drawer-body">
       <div class="skel" style="height: 16px; width: 60%" />
