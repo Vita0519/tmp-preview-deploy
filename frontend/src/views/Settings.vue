@@ -638,8 +638,9 @@ async function save() {
 async function changePassword() {
   if (pw.new_password.length < 6) return toast('新密码至少 6 位', 'err')
   try {
-    await api.post('/api/auth/password', { ...pw })
-    toast('密码已更新')
+    const d = await api.post('/api/auth/password', { ...pw })
+    // 改密码会顺手把别的设备登出，得说一声，不然手机上突然要重登会以为出事了
+    toast(d?.revoked ? `密码已更新，另有 ${d.revoked} 处登录已退出` : '密码已更新')
     pw.old_password = ''
     pw.new_password = ''
   } catch (e) {

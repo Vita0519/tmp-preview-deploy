@@ -95,6 +95,19 @@ DATA_DIR=./data .venv/bin/python -m uvicorn app.main:app --app-dir backend --por
 ```
 </details>
 
+### Forgot the admin password?
+
+`ADMIN_PASSWORD` is only read the first time the database is created — changing it later does **not** touch existing accounts. When the only admin is locked out, reset it from inside the container:
+
+```bash
+docker exec -it tmp-preview python /app/backend/tools/reset_pw.py          # list accounts, pick one
+docker exec -it tmp-preview python /app/backend/tools/reset_pw.py admin    # reset a named account
+```
+
+It prints a fresh 14-character password once (never written to logs) and clears every session of that account, so other devices are signed out immediately.
+
+The command is deliberately container-only: whoever can rewrite the SQLite file is whoever can reach `/data`. There is no HTTP reset endpoint, by design.
+
 ## 🤖 Use it from an agent
 
 ```bash

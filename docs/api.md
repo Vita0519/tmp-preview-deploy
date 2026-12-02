@@ -17,7 +17,7 @@
 | POST | `/api/auth/logout` | 👤 | 清会话 |
 | GET | `/api/auth/me` | 👤 | 当前用户；仅当用 API Key 调用时才回显 api_key（浏览器会话不返回） |
 | POST | `/api/auth/token` | 🟢 | `{username, password}` → 长期 API Key（CLI 用） |
-| POST | `/api/auth/password` | 👤 | `{old_password, new_password}` |
+| POST | `/api/auth/password` | 👤 | `{old_password, new_password}`。改完会踢掉该账号**其他设备**的会话，保留当前这台；返回 `revoked`（踢掉几条） |
 
 ## 项目
 
@@ -182,7 +182,7 @@ Chrome、Edge、Firefox、Safari 导出的书签都是同一种 Netscape HTML，
 |---|---|---|---|
 | GET | `/api/agents` | 🛡 | 成员列表（含项目数、在线数、访问数、Key 末 6 位）。查询参数：`q`（账号/显示名/绑定 Agent 模糊搜）、`role`、`status`（`active`/`disabled`）、`sort`（`created_at`/`last_login_at`/`key_used`/`views`/`projects`/`online`/`username`）、`order`（`desc`/`asc`）、`limit`、`offset`。`limit=0`（默认）返回全部；响应带 `total` |
 | POST | `/api/agents` | 🛡 | 创建：`{username, display_name, password, role}` → 返回 password/api_key |
-| PATCH | `/api/agents/{id}` | 🛡 | `{display_name, active, password, rotate_key, role}`。`role` ∈ `viewer/publisher/admin`，不能改自己，也不会让管理员数量归零 |
+| PATCH | `/api/agents/{id}` | 🛡 | `{display_name, active, password, rotate_key, role}`。`role` ∈ `viewer/publisher/admin`，不能改自己，也不会让管理员数量归零。带 `password` 时该成员全部会话立即失效（重置自己时保留当前设备），响应多一个 `revoked` |
 | DELETE | `/api/agents/{id}` | 🛡 | 删除成员及其全部项目 |
 | GET | `/api/agents/{id}/key` | 🛡 | 查看完整 API Key |
 

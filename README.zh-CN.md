@@ -95,6 +95,19 @@ DATA_DIR=./data .venv/bin/python -m uvicorn app.main:app --app-dir backend --por
 ```
 </details>
 
+### 忘记管理员密码？
+
+`ADMIN_PASSWORD` 只在**第一次建库**时读取，之后再改环境变量不会覆盖已有账号。唯一的管理员把自己锁在外面时，在容器里重置：
+
+```bash
+docker exec -it tmp-preview python /app/backend/tools/reset_pw.py          # 列出账号，选一个
+docker exec -it tmp-preview python /app/backend/tools/reset_pw.py admin    # 直接指定账号
+```
+
+它会打印一个 14 位随机密码（只显示一次，不写日志），并清空该账号的全部会话，其他设备立即掉线。
+
+这条命令故意只存在于容器内：能改库的只该是能拿到 `/data` 的人。所以不提供任何 HTTP 重置入口。
+
 ## 🤖 给 Agent 用
 
 ```bash

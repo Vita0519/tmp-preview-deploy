@@ -4,6 +4,7 @@ import secrets
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 
+from .. import config
 from ..db import db, log_event, tx
 from ..security import (
     ROLES,
@@ -145,6 +146,7 @@ async def patch_agent(agent_id: int, request: Request, user: dict = Depends(admi
     sets: list[str] = []
     args: list = []
     out: dict = {}
+    reset_pw = False
     if "display_name" in body:
         sets.append("display_name=?")
         args.append(str(body["display_name"]).strip()[:40])
@@ -158,6 +160,7 @@ async def patch_agent(agent_id: int, request: Request, user: dict = Depends(admi
         sets.append("password_hash=?")
         args.append(hash_password(pw))
         out["password"] = pw
+        reset_pw = True
     if "key_label" in body:
         label = str(body["key_label"] or "").strip()[:40]
         sets.append("key_label=?")
@@ -188,6 +191,19 @@ async def patch_agent(agent_id: int, request: Request, user: dict = Depends(admi
     args.append(agent_id)
     with db() as conn:
         conn.execute(f"UPDATE users SET {', '.join(sets)} WHERE id=?", args)
+        if reset_pw:
+            # 重置密码 = 这人必须重新登录。不然旧设备上的 Cookie 还能继续用，
+            # 「密码被人知道了」这件事就根本没被止损。
+            # 管理员重置自己时保留当前这台设备，免得点完就把自己踢出去。
+            cur = request.cookies.get(config.COOKIE_NAME) or ""
+            if agent_id == user["id"] and cur:
+                out["revoked"] = conn.execute(
+                    "DELETE FROM sessions WHERE user_id=? AND token<>?", (agent_id, cur)
+                ).rowcount
+            else:
+                out["revoked"] = conn.execute(
+                    "DELETE FROM sessions WHERE user_id=?", (agent_id,)
+                ).rowcount
     log_event("agent_patch", user["id"], None, str(agent_id))
     out["ok"] = True
     return out
