@@ -1,5 +1,7 @@
 """访客侧：项目文件直出、zip 下载、预览外壳、门户列表、RSS。"""
+import gzip
 import os
+import time
 from html import escape
 from pathlib import Path
 
@@ -7,7 +9,7 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response
 
-from .. import author, branding, config, defaults, namerule, pages, storage, tagspec, theme, views
+from .. import author, branding, config, defaults, namerule, pagecache, pages, storage, tagspec, theme, views
 from ..db import db, get_setting, portal_cols, portal_max, tag_bar_limit, tag_cap
 from ..security import now_ms, resolve_user
 
@@ -21,6 +23,67 @@ REC_FIRST = (
     "(EXISTS (SELECT 1 FROM project_tags rpt JOIN tags rt ON rt.id=rpt.tag_id "
     f"WHERE rpt.project_id=p.id AND rt.name='{tagspec.RECOMMEND}')) DESC"
 )
+
+# ---- 门户首页整页缓存 ----
+# P0 把数据库连接压到 1 次之后，最贵的一步变成模板渲染：261 张卡片纯 Python 拼串
+# 约 287 ms，而且全程持 GIL，单 worker 下开多少线程都帮不上忙（实测并发 20 只能
+# 跑到 8 请求/秒）。这种「纯计算、结果稳定」的东西就该缓存。
+#
+# 只缓存最热的一种：匿名 + 无查询参数。（登录态页面不同；带查询参数的是筛选结果，
+# 组合太多且各有各的条件，缓存不划算。）
+#
+# 失效不靠猜时间，靠数据指纹：项目集合 + 门户相关设置 + 当前主题色，任何一项变了
+# 就重渲染。这样「刚发布完刷新门户」不会看到 20 秒前的旧列表。TTL 只是兜底。
+PAGE_TTL = 20.0
+# 两秒之内连库都不开，直接把缓存怼回去。并发突发全靠这一条：
+# 打开一次 SQLite 的地板价就有 13 ms，再小的查询也躲不过这个固定成本。
+PAGE_REVALIDATE = 2.0
+PORTAL_SIG_KEYS = (
+    "site_title", "portal_max", "portal_cols", "tag_bar_limit",
+    "theme_plugin", "author", "beian", "public_portal",
+)
+
+
+def _portal_sig(conn, accent: str):
+    p = conn.execute(
+        "SELECT COUNT(*) c, IFNULL(MAX(updated_at),0) u, IFNULL(MAX(created_at),0) k FROM projects"
+    ).fetchone()
+    mark = ",".join("?" * len(PORTAL_SIG_KEYS))
+    rows = conn.execute(
+        f"SELECT key, value FROM settings WHERE key IN ({mark})", PORTAL_SIG_KEYS
+    ).fetchall()
+    return (p["c"], p["u"], p["k"], accent, tuple(sorted((r["key"], r["value"]) for r in rows)))
+
+
+def _serve_page(v, wants_gzip: bool):
+    body = v[3] if wants_gzip else v[2].encode("utf-8")
+    headers = {**NOINDEX, "Vary": "Accept-Encoding", "Content-Length": str(len(body))}
+    if wants_gzip:
+        # 已经压好了：中间件看到 Content-Encoding 会原样放行，不必再压一遍
+        headers["Content-Encoding"] = "gzip"
+    return Response(body, media_type="text/html; charset=utf-8", headers=headers)
+
+
+def _cached_blind(wants_gzip: bool):
+    """两秒之内直接给缓存，不碰数据库。"""
+    v = pagecache.get()
+    if v and time.monotonic() - v[1] < PAGE_REVALIDATE:
+        return _serve_page(v, wants_gzip)
+    return None
+
+
+def _cached_exact(sig, wants_gzip: bool):
+    """指纹一致才给；不一致说明项目或设置变了，得重渲染。"""
+    v = pagecache.get()
+    if v and v[0] == sig and time.monotonic() - v[1] < PAGE_TTL:
+        return _serve_page(v, wants_gzip)
+    return None
+
+
+def _store_page(sig, html: str) -> None:
+    pagecache.put((sig, time.monotonic(), html, gzip.compress(html.encode("utf-8"), 6)))
+
+
 
 # 失效链接的落点：门户首页。门户本身有权限控制（未登录/不公开时会转去登录），
 # 所以这里无脑指 /portal 即可，不需要在跳转处再判一次权限，也不会泄露项目是否存在。
@@ -358,6 +421,13 @@ def portal_legacy(request: Request):
 def portal(request: Request):
     user = resolve_user(request)
     now = now_ms()
+    wants_gzip = "gzip" in (request.headers.get("accept-encoding") or "").lower()
+    # 只有「匿名 + 没带查询参数」才缓存：登录态页面不同，带参数的是筛选结果
+    cache_ok = user is None and not request.url.query
+    if cache_ok:
+        fresh = _cached_blind(wants_gzip)
+        if fresh is not None:
+            return fresh
     # 一个门户请求只开一次库：设置、上限、主查询、标签全在这条连接里做完。
     # 这个函数原来要开 266 次连接（261 行卡片各一次），TTFB 6.3 秒全是连接开销。
     with db() as conn:
@@ -366,6 +436,13 @@ def portal(request: Request):
         if not (env_public or db_public or user):
             # 门户不公开且没登录 → 去后台登录，登录完回门户（不能回 /，门户就在 / 会死循环）
             return RedirectResponse("/admin/login?back=/", status_code=302)
+
+        accent = theme.current()
+        sig = _portal_sig(conn, accent) if cache_ok else None
+        if sig is not None:
+            hit = _cached_exact(sig, wants_gzip)
+            if hit is not None:
+                return hit
 
         cap = portal_max(conn)
         # 项目不多（≤ 上限）：一次全给，前端筛选/排序/分页，地址栏参数只在前端还原。
@@ -442,24 +519,24 @@ def portal(request: Request):
         tag_limit = tag_bar_limit(conn)
         cols = portal_cols(conn)
 
-    return HTMLResponse(
-        pages.portal_page(
-            items,
-            site_title,
-            config.SITE_SUBTITLE,
-            now,
-            bool(user),
-            author_info,
-            theme.current(),
-            truncated=max(0, matched - len(items)),
-            tag_limit=tag_limit,
-            cols=cols,
-            server_mode=server_mode,
-            owner_opts=owner_opts,
-            total_public=total_public,
-        ),
-        headers=NOINDEX,
+    html = pages.portal_page(
+        items,
+        site_title,
+        config.SITE_SUBTITLE,
+        now,
+        bool(user),
+        author_info,
+        accent,
+        truncated=max(0, matched - len(items)),
+        tag_limit=tag_limit,
+        cols=cols,
+        server_mode=server_mode,
+        owner_opts=owner_opts,
+        total_public=total_public,
     )
+    if cache_ok:
+        _store_page(sig, html)
+    return HTMLResponse(html, headers=NOINDEX)
 
 
 @router.get("/rss.xml")
