@@ -13,11 +13,15 @@ from __future__ import annotations
 
 import json
 import re
+import time
 from html import escape
 
 from .db import get_setting, set_setting
 
 KEY = "beian"
+CACHE_TTL = 60.0
+# 只缓存原始 JSON 字符串：解析很便宜，也免得把可变 dict 递出去被人改坏
+_RAW_CACHE: dict = {"at": 0.0, "raw": ""}
 ICP_URL = "https://beian.miit.gov.cn/"
 PSB_QUERY = "https://beian.mps.gov.cn/#/query/webSearch?code={code}"
 MAX_LINKS = 5
@@ -88,10 +92,29 @@ def parse_official(text: str) -> dict:
     return out
 
 
+def _forget() -> None:
+    _RAW_CACHE["at"] = 0.0
+    _RAW_CACHE["raw"] = ""
+
+
+def _raw_setting() -> str:
+    """备案配置的原始 JSON。
+
+    备案号是「填一次十年不动」的东西，却要在每个页面页脚读一次库。缓存 60 秒：
+    门户一个请求因而少开一次连接；改完 1 分钟内自动生效，`save()` 里还会主动失效。
+    """
+    if time.monotonic() - _RAW_CACHE["at"] < CACHE_TTL:
+        return _RAW_CACHE["raw"]
+    raw = get_setting(KEY, "") or ""
+    _RAW_CACHE["at"] = time.monotonic()
+    _RAW_CACHE["raw"] = raw
+    return raw
+
+
 def load() -> dict:
     """读配置；任何异常都退回空值——页脚渲染不能因为一条设置挂掉。"""
     try:
-        data = json.loads(get_setting(KEY, "") or "{}")
+        data = json.loads(_raw_setting() or "{}")
         if not isinstance(data, dict):
             data = {}
     except (ValueError, TypeError):
@@ -136,6 +159,7 @@ def save(payload: dict) -> dict:
         "links": links,
     }
     set_setting(KEY, json.dumps(data, ensure_ascii=False))
+    _forget()
     return load()
 
 

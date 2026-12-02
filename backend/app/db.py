@@ -453,9 +453,18 @@ def _repair_dangling_refs(conn) -> None:
     conn.execute("PRAGMA writable_schema=RESET")
 
 
-def get_setting(key: str, default: str = "") -> str:
-    with db() as conn:
-        row = conn.execute("SELECT value FROM settings WHERE key=?", (key,)).fetchone()
+def get_setting(key: str, default: str = "", conn: sqlite3.Connection | None = None) -> str:
+    """读一条设置。
+
+    传了 conn 就复用调用方那条连接——门户一个请求要读五六条设置，
+    每条都自己开一次库的话，光连接开销就能顶掉整页渲染的时间。
+    """
+    sql = "SELECT value FROM settings WHERE key=?"
+    if conn is not None:
+        row = conn.execute(sql, (key,)).fetchone()
+        return row["value"] if row else default
+    with db() as c:
+        row = c.execute(sql, (key,)).fetchone()
     return row["value"] if row else default
 
 
