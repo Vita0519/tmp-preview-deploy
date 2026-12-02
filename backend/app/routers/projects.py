@@ -1,11 +1,13 @@
 """项目相关 API：列表（筛选/排序/分面）、上传、改属性、删除、批量操作。"""
 import os
 import re
+import sqlite3
 import tempfile
 import time
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse
 
 from .. import collections as colls, config, defaults, namerule, sharehint, storage, tagspec, views
@@ -367,6 +369,11 @@ def get_project(slug: str, request: Request, user: dict = Depends(current_user))
 
 
 async def _save_upload(upload, dest: Path) -> int:
+    """把上传流写到磁盘。
+
+    `fh.write()` 是同步的，直接写在 `async def` 里会卡住事件循环——传 1 GB 就是
+    2048 次 512 KB 写盘，期间所有其它请求一起等。写盘丢给线程池。
+    """
     size = 0
     dest.parent.mkdir(parents=True, exist_ok=True)
     with open(dest, "wb") as fh:
@@ -374,7 +381,7 @@ async def _save_upload(upload, dest: Path) -> int:
             chunk = await upload.read(1024 * 512)
             if not chunk:
                 break
-            fh.write(chunk)
+            await run_in_threadpool(fh.write, chunk)
             size += len(chunk)
     return size
 
@@ -488,31 +495,43 @@ async def upload_project(request: Request, user: dict = Depends(current_user)):
     if kind == "zip" and zip_up:
         allow_download = True
 
+    def _overwrite(conn, pid: int) -> None:
+        conn.execute(
+            "UPDATE projects SET title=?, description=?, kind=?, entry=?, file_count=?, size_bytes=?, "
+            "has_zip=?, zip_name=?, visibility=?, allow_download=?, expire_action=?, expires_at=?, "
+            "status='active', updated_at=? WHERE id=?",
+            (
+                title, description, kind, entry, file_count, total,
+                1 if zip_up else 0, zip_name, visibility, 1 if allow_download else 0,
+                expire_action, expires_at, t, pid,
+            ),
+        )
+
     with tx() as conn:
         if existing:
-            conn.execute(
-                "UPDATE projects SET title=?, description=?, kind=?, entry=?, file_count=?, size_bytes=?, "
-                "has_zip=?, zip_name=?, visibility=?, allow_download=?, expire_action=?, expires_at=?, "
-                "status='active', updated_at=? WHERE id=?",
-                (
-                    title, description, kind, entry, file_count, total,
-                    1 if zip_up else 0, zip_name, visibility, 1 if allow_download else 0,
-                    expire_action, expires_at, t, existing["id"],
-                ),
-            )
             pid = existing["id"]
+            _overwrite(conn, pid)
         else:
-            cur = conn.execute(
-                "INSERT INTO projects(slug, title, description, owner_id, kind, entry, file_count, size_bytes, "
-                "has_zip, zip_name, visibility, allow_download, expire_action, expires_at, status, "
-                "created_at, updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,'active',?,?)",
-                (
-                    slug, title, description, owner_id, kind, entry, file_count, total,
-                    1 if zip_up else 0, zip_name, visibility, 1 if allow_download else 0,
-                    expire_action, expires_at, t, t,
-                ),
-            )
-            pid = cur.lastrowid
+            try:
+                cur = conn.execute(
+                    "INSERT INTO projects(slug, title, description, owner_id, kind, entry, file_count, size_bytes, "
+                    "has_zip, zip_name, visibility, allow_download, expire_action, expires_at, status, "
+                    "created_at, updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,'active',?,?)",
+                    (
+                        slug, title, description, owner_id, kind, entry, file_count, total,
+                        1 if zip_up else 0, zip_name, visibility, 1 if allow_download else 0,
+                        expire_action, expires_at, t, t,
+                    ),
+                )
+                pid = cur.lastrowid
+            except sqlite3.IntegrityError:
+                # 两个 agent 同时往同一个 slug 传：都查到「不存在」，抢着 INSERT，输的那个撞唯一索引。
+                # 这不该报 500 —— 别人刚建好，退化成覆盖写就行。
+                hit = conn.execute("SELECT id FROM projects WHERE slug=?", (slug,)).fetchone()
+                if not hit:
+                    raise
+                pid = hit["id"]
+                _overwrite(conn, pid)
         # 分组单独写：没传就不动，传 "none" 就挪出去
         if collection_id:
             conn.execute("UPDATE projects SET collection_id=? WHERE id=?", (collection_id, pid))

@@ -9,6 +9,8 @@ import uuid
 import zipfile
 from pathlib import Path
 
+from starlette.concurrency import run_in_threadpool
+
 from .config import FILES_DIR, ZIPS_DIR
 
 mimetypes.add_type("application/wasm", ".wasm")
@@ -212,7 +214,8 @@ async def write_uploads(slug: str, uploads) -> tuple[int, int, str | None]:
                 chunk = await up.read(1024 * 512)
                 if not chunk:
                     break
-                fh.write(chunk)
+                # 同步写盘别顶在事件循环上：大文件上传时其它请求会跟着卡
+                await run_in_threadpool(fh.write, chunk)
                 size += len(chunk)
         count += 1
         total += size

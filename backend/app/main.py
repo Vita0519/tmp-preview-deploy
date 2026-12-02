@@ -4,15 +4,16 @@ Copyright (C) 2026 vita0519 · AGPL-3.0-only（见仓库根目录 LICENSE / NOTI
 """
 import asyncio
 import mimetypes
+import re
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
-from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from . import cleanup, config, storage, tagspec, views, autobackup
 from .db import init_db
+from .gzip import SmartGZipMiddleware
 from .routers import agents, auth, collections, events, projects, public, settings, share, transfer
 from .security import bootstrap_admin
 
@@ -51,7 +52,8 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(title="tmp-preview", version=config.VERSION, lifespan=lifespan, docs_url=None, redoc_url=None)
-app.add_middleware(GZipMiddleware, minimum_size=1024)
+# 只压文本类的：图片 / 视频 / zip 压了又慢又可能更大（见 app/gzip.py 顶部的实测）
+app.add_middleware(SmartGZipMiddleware, minimum_size=1024)
 
 app.include_router(auth.router)
 app.include_router(collections.router)
@@ -76,8 +78,34 @@ async def tag_error_handler(request: Request, exc: tagspec.TagError):
 
 
 _assets = config.DIST_DIR / "assets"
+
+# Vite 产出的文件名带内容 hash（index-a1b2c3d4.js），内容一变名字就变，
+# 可以放心 immutable。万一用了没带 hash 的文件，退回 1 小时，别让改版后的人吃旧代码。
+_HASHED_NAME = re.compile(
+    r"[-.][0-9a-zA-Z_-]{8,}\.(?:js|mjs|css|woff2?|ttf|otf|eot|png|jpe?g|gif|svg|webp|avif|mp4|webm|ico)$",
+    re.I,
+)
+
+
+class _Assets(StaticFiles):
+    """给 /assets 补 Cache-Control。
+
+    Starlette 的 StaticFiles 只发 ETag + Last-Modified，一句 Cache-Control 都没有，
+    于是每次进后台都要对所有 css/js 发一轮 304 往返。带上 hash 的产物不需要这个过程。
+    """
+
+    async def get_response(self, path: str, scope):
+        resp = await super().get_response(path, scope)
+        if resp.status_code in (200, 304):
+            hashed = bool(_HASHED_NAME.search(path.rsplit("/", 1)[-1]))
+            resp.headers["Cache-Control"] = (
+                "public, max-age=31536000, immutable" if hashed else "public, max-age=3600"
+            )
+        return resp
+
+
 if _assets.is_dir():
-    app.mount("/assets", StaticFiles(directory=str(_assets)), name="assets")
+    app.mount("/assets", _Assets(directory=str(_assets)), name="assets")
 _fav = config.DIST_DIR / "favicon.svg"
 if _fav.is_file():
     @app.get("/favicon.svg")

@@ -4,7 +4,7 @@ import sqlite3
 import time
 from contextlib import contextmanager
 
-from . import tagspec
+from . import pagecache, tagspec
 from .config import DB_PATH, FILES_DIR, ZIPS_DIR
 
 SCHEMA = """
@@ -475,6 +475,8 @@ def set_setting(key: str, value: str) -> None:
             "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
             (key, value),
         )
+    # 站点标题、门户开关、主题、备案号都会进门户页；改完就别让人再看到旧页面
+    pagecache.bust()
 
 
 def all_settings() -> dict:
@@ -643,3 +645,6 @@ def set_tags(conn: sqlite3.Connection, project_id: int, names: list[str]) -> Non
             )
     # 改标签后原来那个标签可能没人用了，顺手回收，池子不会越攒越脏
     tagspec.prune_orphans(conn)
+    # 标签只动 project_tags / tags，projects.updated_at 不变，
+    # 所以门户的缓存指纹察觉不到——这里必须主动打掉，否则「取消推荐」要等 20 秒才生效
+    pagecache.bust()
