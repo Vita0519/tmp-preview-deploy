@@ -23,7 +23,20 @@ your-repo/
 | `author` / `homepage` / `desc` |  | 展示用 |
 | `default_accent` |  | 默认主色（`#rrggbb`），用户仍可在设置里微调 |
 | `accents` |  | 推荐主色列表（≤12 个） |
+| `min_version` |  | 需要哪个站点版本起，如 `3.3.0`。低于它**只提示不拒装**（缺的令牌会回落基底） |
 | `vars` |  | 语义令牌表，**可以只写要覆盖的键**，缺省回落到同模式基底 |
+
+同目录放一张 `preview.png`（480×300 左右，≤256KB），商店卡片会用它当缩略图；没有就按主色派生渐变色块。
+
+### 值的限制（v3.3 起收紧）
+
+令牌值只收「颜色 / 长度 / 阴影 / 渐变」这四类写法：
+
+- 函数只认 `rgb` `rgba` `hsl` `hsla` `color-mix` `var` `calc` `min` `max` `clamp` 与各种 `*-gradient`；
+- `url()` 只放行内联 `data:image`（内置主题的下拉箭头就是这种），**外链一律拒收** —— 主题是第三方内容，
+  一个 `url(https://…)` 就等于让每位访客的浏览器外连一次；
+- `{}` `<>` `;` `@` `\` 与 `expression(` 一律拒收；括号和引号必须成对（未闭合的 `(` 会吞掉
+  `:root` 里后面所有令牌）。
 
 ## `vars` 语义令牌
 
@@ -91,9 +104,39 @@ your-repo/
 
 ## 发布与分享
 
+### 路线一：直接发仓库（最省事）
+
 1. Fork 本仓库或新建仓库，复制本目录的 `theme.json` 改成你的配色；
 2. 推送到 GitHub（仓库公开）；
-3. 把 `owner/repo`（或仓库链接）发给任何人，对方在 **主题商店** 粘贴即可安装。
+3. 把 `owner/repo`（或仓库链接）发给任何人，对方在 **主题商店 → 自定义源** 粘贴即可安装。
 
-本仓库自带的示例（本文件所在目录）也可以直接体验：
-主题商店 → 「装示例插件」，无需外网。
+本仓库自带的示例（本文件所在目录）也可以直接体验：主题商店 →「装示例插件」，无需外网。
+
+### 路线二：进商店索引（别人能搜到）
+
+索引仓库是 [Vita0519/tmp-preview-themes](https://github.com/Vita0519/tmp-preview-themes)，
+站点后台「主题商店 → 精选 / 全部」列的就是它的 `index.json`。整套流程：
+
+```bash
+# 1. 生成（拿内置 noir/ivory 当底，按主色色相染色，只动色相不动亮度）
+python scripts/theme_new.py --id mytheme --name 我的主题 --accent "#7c5cff" --out themes/mytheme
+
+# 2. 改 desc / author，想微调就手改 theme.json 里的十六进制值
+
+# 3. 校验：白名单、id、preview.png、min_version 全查一遍（索引仓库 CI 跑同一份）
+python scripts/theme_check.py themes/mytheme
+```
+
+4. 在索引仓库 `index.json` 的 `themes` 数组里加一条（字段见该仓库 README）；
+5. 提 PR，CI 过了就会出现在所有人的商店里。
+
+### 打包传阅（不上 GitHub）
+
+主题商店 →「已安装 → 导出」会给你一个 `.tmtheme`（zip：`theme.json` + `preview.png` + `META.json`），
+对方「导入主题包」就能装。2MB 上限，只认这三个文件名，路径穿越会被挡掉。
+
+### 更新
+
+装了索引/仓库里的主题后，「已安装」里会标出有新版并给升级按钮 —— 前提是安装时记下了来源
+（`origin.json`）。本地导入的主题没有来源，只能卸载重装。
+

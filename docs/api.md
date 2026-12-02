@@ -223,12 +223,26 @@ Chrome、Edge、Firefox、Safari 导出的书签都是同一种 Netscape HTML，
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
-| POST | `/api/settings/themes/preview` | `{repo}`：`owner/repo`、GitHub 链接、`/tree/` 深链均可；枚举仓库里所有 `theme.json`，返回 `{ok, error, items:[{repo, ref, path, manifest\|null, error}]}` |
-| POST | `/api/settings/themes/install` | `{repo, path, ref}` 从 GitHub 安装；或 `{source:"example"}` 安装仓库自带示例。安装即校验（id 格式 / 与内置重名拒绝 / 变量名白名单 / ≤64KB） |
+| GET | `/api/settings/themes/index` | 主题索引（商店「精选/全部」的来源）。三级缓存：进程内 30 分钟 → `DATA_DIR/themes/index-cache.json` → 内置精选；返回 `{items, source: network\|cache\|builtin, error, count}`，**取不到也不报错**，只降级 |
+| GET | `/api/settings/themes/preview-image` | `?repo=&path=&ref=` 代理索引里主题的 `preview.png`（磁盘缓存 24h，不让浏览器直连 GitHub）。非 PNG 或 >256KB → 422 |
+| POST | `/api/settings/themes/install-index` | `{id}` 按索引条目安装：`repo`/`path` 由服务端从索引里查，前端只给 id |
+| POST | `/api/settings/themes/preview` | `{repo}`：`owner/repo`、GitHub 链接、`/tree/` 深链均可；枚举仓库里所有 `theme.json`，返回 `{ok, error, items:[{repo, ref, path, manifest\|null, error}]}`。60 秒 5 次限流（429），结果缓存 10 分钟 |
+| POST | `/api/settings/themes/install` | `{repo, path, ref}` 从 GitHub 安装；或 `{source:"example"}` 安装仓库自带示例。安装即校验（id 格式 / 与内置重名拒绝 / **令牌值白名单** / ≤64KB） |
+| GET | `/api/settings/themes/updates` | `?force=true` 回源比 `version`，返回 `{items:{id:{current, latest, has_update, url, error}}}`；10 分钟缓存。无来源的主题 `error="来源未知"` |
+| POST | `/api/settings/themes/{id}/upgrade` | 按安装时记录的来源重新拉取覆盖安装 |
+| GET | `/api/settings/themes/{id}/export` | 导出 `.tmtheme`（zip：`theme.json` + `preview.png` + `META.json`），`Content-Disposition: attachment` |
+| POST | `/api/settings/themes/import` | 上传 `.tmtheme`。名字白名单（只取那三个文件）+ 2MB 上限 + 解压后大小判定 + 路径穿越拦截 |
 | DELETE | `/api/settings/themes/{id}` | 卸载（内置 422；卸载当前主题自动回 `noir`） |
 | GET | `/api/settings/themes/{id}/preview.png` | 商店随包抓取的预览图（可选存在） |
 
-环境变量：`THEME_RAW_MIRROR`（raw 不通时的镜像前缀）、`THEME_GH_TOKEN`（GitHub API 限额）。
+`_meta`（`plugins[]` 里的每个元素）在 v3.3 增加：`origin`（`{repo, ref, path, kind, installed_at, updated_at}`）、
+`origin_url`、`preview_url`、`min_version`、`warn`（站点版本低于 `min_version` 时的提示，只提示不拒装）。
+
+主题值白名单：令牌值只允许颜色 / 长度 / 阴影 / 渐变的写法 —— 字符集 + 函数名（`rgb/hsl/var/calc/*-gradient`）
+两层收口，`url()` 仅放行内联 `data:image`，括号与引号必须成对。
+
+环境变量：`THEME_INDEX_URLS`（逗号分隔的索引地址，默认 `Vita0519/tmp-preview-themes`）、
+`THEME_RAW_MIRROR`（raw 不通时的镜像前缀）、`THEME_GH_TOKEN`（GitHub API 限额）。
 
 `ttl_defaults` 是**按可见性**区分的默认存活小时数，`0` 表示永久。上传/建外链时若没传 `hours`，
 后端就按项目可见性取这里的值（门户默认 6h、链接 12h、私有永久）。`default_expire_action`

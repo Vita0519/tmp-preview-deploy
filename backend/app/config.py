@@ -95,6 +95,13 @@ THEME_RAW_MIRROR = _env("THEME_RAW_MIRROR", "")
 # 主题商店的 GitHub API Token（可选）：未认证限额 60 次/小时，配 Token 提到 5000
 THEME_GH_TOKEN = _env("THEME_GH_TOKEN", "")
 
+# 主题索引（可选，逗号分隔多个 URL）：商店「精选/全部」列的就是这里面的条目。
+# 拉不到会依次回退到磁盘快照 → 内置示例，不会白屏。留空 = 只用内置示例。
+THEME_INDEX_URLS = _env(
+    "THEME_INDEX_URLS",
+    "https://raw.githubusercontent.com/Vita0519/tmp-preview-themes/main/index.json",
+)
+
 TZ_NAME = _env("TZ", "Asia/Shanghai")
 
 DIST_DIR = BASE_DIR / "frontend" / "dist"

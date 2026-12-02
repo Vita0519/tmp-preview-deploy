@@ -238,7 +238,10 @@ async def themes_preview(body: dict = ..., user: dict = Depends(admin_user)):
     repo = str(body.get("repo") or "").strip()
     if not repo:
         raise HTTPException(status_code=422, detail="请填写仓库")
-    return theme.store_preview(repo)
+    res = theme.store_preview(repo)
+    if res.pop("rate_limited", False):
+        raise HTTPException(status_code=429, detail=res.get("error") or "查得太快了，稍后再试")
+    return res
 
 
 @router.post("/themes/install")
@@ -246,10 +249,10 @@ async def themes_install(body: dict = ..., user: dict = Depends(admin_user)):
     """安装一个主题插件：{repo, path, ref} 从 GitHub 拉，或 {source:"example"} 装仓库自带的示例。"""
     if str(body.get("source") or "") == "example":
         # 示例插件随仓库分发（examples/theme-plugin/），演示完整安装链路，不依赖外网
-        f = config.BASE_DIR / "examples" / "theme-plugin" / "theme.json"
-        if not f.is_file():
+        d = config.BASE_DIR / "examples" / "theme-plugin"
+        if not (d / "theme.json").is_file():
             raise HTTPException(status_code=404, detail="示例插件不存在")
-        meta = theme.install_manifest(f.read_bytes(), "example")
+        meta = theme.install_from_dir(d, "example")
         return {"ok": True, "plugin": meta, "theme": _theme_payload()}
 
     repo = str(body.get("repo") or "").strip()
@@ -263,6 +266,92 @@ async def themes_install(body: dict = ..., user: dict = Depends(admin_user)):
         raise HTTPException(status_code=422, detail=str(e)) from e
     except Exception as e:  # noqa: BLE001
         raise HTTPException(status_code=502, detail=f"从 GitHub 拉取失败：{e}") from e
+    return {"ok": True, "plugin": meta, "theme": _theme_payload()}
+
+
+@router.get("/themes/updates")
+def themes_updates(force: bool = False, user: dict = Depends(admin_user)):
+    """查已安装主题有没有新版本（回源比 version，10 分钟缓存）。
+
+    单独一个接口、由前端主动调：list_plugins 是渲染热路径，不能在里面打外网。
+    """
+    return {"ok": True, "items": theme.check_updates(force)}
+
+
+@router.post("/themes/{pid}/upgrade")
+def themes_upgrade(pid: str, user: dict = Depends(admin_user)):
+    """按记录的来源重新拉取并覆盖安装。"""
+    try:
+        meta = theme.upgrade(pid)
+    except ValueError as e:
+        raise HTTPException(status_code=422, detail=str(e)) from e
+    except Exception as e:  # noqa: BLE001
+        raise HTTPException(status_code=502, detail=f"从 GitHub 拉取失败：{e}") from e
+    log_event("settings", user["id"], None, f"升级主题 {meta.get('name', pid)} → {meta.get('version', '')}")
+    return {"ok": True, "plugin": meta, "theme": _theme_payload()}
+
+
+@router.get("/themes/index")
+def themes_index(force: bool = False, user: dict = Depends(admin_user)):
+    """主题索引：精选/全部列表的来源。三级缓存，拉不到只降级不报错。"""
+    return {"ok": True, **theme.load_index(force)}
+
+
+@router.get("/themes/preview-image")
+def themes_remote_preview(repo: str, path: str, ref: str = "", user: dict = Depends(admin_user)):
+    """索引里主题的预览图代理（磁盘缓存 24h）：不让浏览器直连 GitHub。"""
+    from fastapi.responses import Response
+
+    try:
+        raw = theme.remote_preview(repo, ref, path)
+    except ValueError as e:
+        raise HTTPException(status_code=422, detail=str(e)) from e
+    except Exception as e:  # noqa: BLE001
+        raise HTTPException(status_code=502, detail=f"取预览图失败：{str(e)[:120]}") from e
+    return Response(raw, media_type="image/png", headers={"Cache-Control": "max-age=86400"})
+
+
+@router.post("/themes/install-index")
+def themes_install_index(body: dict = ..., user: dict = Depends(admin_user)):
+    """按索引条目安装：前端只传 id，repo/path 由服务端自己从索引里查。"""
+    pid = str(body.get("id") or "").strip()
+    if not pid:
+        raise HTTPException(status_code=422, detail="缺少主题 id")
+    try:
+        meta = theme.install_from_index(pid)
+    except ValueError as e:
+        raise HTTPException(status_code=422, detail=str(e)) from e
+    except Exception as e:  # noqa: BLE001
+        raise HTTPException(status_code=502, detail=f"从 GitHub 拉取失败：{str(e)[:160]}") from e
+    log_event("settings", user["id"], None, f"安装主题 {meta.get('name', pid)}")
+    return {"ok": True, "plugin": meta, "theme": _theme_payload()}
+
+
+@router.get("/themes/{pid}/export")
+def themes_export(pid: str, user: dict = Depends(admin_user)):
+    """导出成 .tmtheme（zip：theme.json + preview.png + META.json），方便私下传阅或提交索引。"""
+    from fastapi.responses import Response
+
+    try:
+        raw = theme.export_bundle(pid)
+    except ValueError as e:
+        raise HTTPException(status_code=422, detail=str(e)) from e
+    return Response(
+        raw,
+        media_type="application/zip",
+        headers={"Content-Disposition": f'attachment; filename="{pid}.tmtheme"'},
+    )
+
+
+@router.post("/themes/import")
+async def themes_import(file: UploadFile = File(...), user: dict = Depends(admin_user)):
+    """导入 .tmtheme。名字白名单 + 2MB 上限 + 路径穿越拦截都在 theme.import_bundle 里。"""
+    data = await file.read()
+    try:
+        meta = theme.import_bundle(data)
+    except ValueError as e:
+        raise HTTPException(status_code=422, detail=str(e)) from e
+    log_event("settings", user["id"], None, f"导入主题 {meta.get('name', '')}")
     return {"ok": True, "plugin": meta, "theme": _theme_payload()}
 
 
