@@ -160,11 +160,26 @@ function resetTheme() {
 const shop = reactive({
   open: false, repo: '', busy: false, items: [], error: '', installing: '',
   importing: false, upgrading: '', updates: {}, checking: false,
+  tab: 'featured',            // featured | all | custom | installed
+  q: '',                      // 搜索词
+  index: [], indexSource: '', indexError: '', indexBusy: false,
 })
 
 /** 装进来的（非内置）主题：商店面板里按来历管理 */
 const installedPlugins = computed(() => plugins.value.filter((p) => !p.builtin))
 const updateOf = (p) => shop.updates[p.id] || null
+
+/** 索引条目过滤：名字 / 作者 / 描述 / 标签都能搜 */
+const indexFiltered = computed(() => {
+  const q = shop.q.trim().toLowerCase()
+  if (!q) return shop.index
+  return shop.index.filter((it) =>
+    [it.name, it.author, it.desc, ...(it.tags || [])].join(' ').toLowerCase().includes(q),
+  )
+})
+/** 精选：索引前 6 个（索引仓库里排前面的就是官方推荐位） */
+const indexFeatured = computed(() => shop.index.slice(0, 6))
+const installedOf = (it) => plugins.value.find((p) => p.id === it.id) || null
 
 function originLabel(p) {
   const o = p.origin || {}
@@ -174,6 +189,63 @@ function originLabel(p) {
     return '来源未知（老版本安装）'
   }
   return o.ref ? `${o.repo}@${o.ref}` : o.repo
+}
+
+/** 卡片头图底色：优先按主题主色派生，没有主色就按 id 派生。图没到/图挂了都靠它兜着 */
+const shotFailed = reactive({})
+function shotStyle(it) {
+  let hue = null
+  const m = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/.exec(it.accent || '')
+  if (m) {
+    const [r, g, b] = [1, 2, 3].map((i) => parseInt(m[i], 16) / 255)
+    const mx = Math.max(r, g, b)
+    const mn = Math.min(r, g, b)
+    const d = mx - mn
+    if (d > 0.02) {
+      hue = mx === r ? ((g - b) / d) % 6 : mx === g ? (b - r) / d + 2 : (r - g) / d + 4
+      hue = Math.round((hue * 60 + 360) % 360)
+    }
+  }
+  if (hue === null) {
+    let h = 0
+    for (const ch of String(it.id || '')) h = (h * 31 + ch.charCodeAt(0)) % 360
+    hue = h
+  }
+  const sat = it.mode === 'light' ? 28 : 32
+  return {
+    background: `linear-gradient(135deg, hsl(${hue} ${sat}% ${it.mode === 'light' ? 78 : 18}%), hsl(${hue} ${sat + 14}% ${it.mode === 'light' ? 62 : 34}%))`,
+  }
+}
+
+async function loadIndex(force = false) {
+  if (shop.indexBusy) return
+  shop.indexBusy = true
+  try {
+    const d = await api.get(`/api/settings/themes/index${force ? '?force=true' : ''}`)
+    shop.index = d.items || []
+    shop.indexSource = d.source || ''
+    shop.indexError = d.error || ''
+  } catch (e) {
+    shop.indexError = e.message || '索引取不到'
+  } finally {
+    shop.indexBusy = false
+  }
+}
+
+/** 索引条目的安装：内置示例走 example 通道，其余只报 id，repo/path 由服务端查 */
+async function installIndex(it) {
+  shop.installing = it.id
+  try {
+    const d = it.local === 'example'
+      ? await api.post('/api/settings/themes/install', { source: 'example' })
+      : await api.post('/api/settings/themes/install-index', { id: it.id })
+    plugins.value = d.theme.plugins || []
+    toast(`已安装「${d.plugin.name}」，到「外观」里点卡片启用`)
+  } catch (e) {
+    toast(e.message || '安装失败', 'err')
+  } finally {
+    shop.installing = ''
+  }
 }
 
 async function refreshUpdates(force = false) {
@@ -224,8 +296,12 @@ function pickBundle(e) {
   if (f) importBundle(f)
 }
 
-// 打开商店才回源查更新：渲染热路径上不能打外网
-watch(() => shop.open, (v) => v && refreshUpdates())
+// 打开商店才回源查更新 / 拉索引：渲染热路径上不能打外网
+watch(() => shop.open, (v) => {
+  if (!v) return
+  refreshUpdates()
+  if (!shop.index.length) loadIndex()
+})
 
 async function storeFetch() {
   if (!shop.repo.trim()) return
@@ -1669,127 +1745,226 @@ onUnmounted(() => {
           </button>
         </div>
         <div class="modal-body">
-          <div class="storerepo">
+          <!-- 顶部：分段 + 搜索 + 刷新 / 导入 -->
+          <div class="storebar">
+            <div class="segs storetabs">
+              <button type="button" :class="{ on: shop.tab === 'featured' }" @click="shop.tab = 'featured'">精选</button>
+              <button type="button" :class="{ on: shop.tab === 'all' }" @click="shop.tab = 'all'">全部</button>
+              <button type="button" :class="{ on: shop.tab === 'custom' }" @click="shop.tab = 'custom'">自定义源</button>
+              <button type="button" :class="{ on: shop.tab === 'installed' }" @click="shop.tab = 'installed'">
+                已安装<template v-if="installedPlugins.length"> {{ installedPlugins.length }}</template>
+              </button>
+            </div>
+            <div style="flex: 1" />
             <input
-              v-model="shop.repo"
-              class="input mono"
-              placeholder="owner/repo 或 https://github.com/owner/repo"
+              v-if="shop.tab === 'featured' || shop.tab === 'all'"
+              v-model="shop.q"
+              class="input storeq"
+              placeholder="搜名字 / 作者 / 标签"
               spellcheck="false"
-              @keyup.enter="storeFetch"
             />
-            <button class="btn" type="button" :disabled="shop.busy || !shop.repo.trim()" @click="storeFetch">
-              {{ shop.busy ? '拉取中…' : '拉取' }}
-            </button>
             <button
+              v-if="shop.tab === 'featured' || shop.tab === 'all'"
               class="btn ghost sm"
               type="button"
-              :disabled="shop.installing === 'example'"
-              title="安装仓库自带的示例主题插件（examples/theme-plugin）"
-              @click="installExample"
+              :disabled="shop.indexBusy"
+              @click="loadIndex(true)"
             >
-              {{ shop.installing === 'example' ? '安装中…' : '装示例插件' }}
+              {{ shop.indexBusy ? '取索引中…' : '刷新索引' }}
             </button>
             <label class="btn ghost sm" :class="{ dis: shop.importing }" title="导入 .tmtheme 主题包">
               {{ shop.importing ? '导入中…' : '导入主题包' }}
               <input type="file" accept=".tmtheme,.zip" hidden @change="pickBundle" />
             </label>
           </div>
-          <p class="hint" style="margin-top: 6px">
-            仓库里任意位置的 <code>theme.json</code> 都会被枚举出来；也可以直接填到文件或目录的 GitHub 链接。
-            清单格式见仓库 <code>examples/theme-plugin/README.md</code>
-          </p>
-          <div v-if="shop.error" class="storeerr">{{ shop.error }}</div>
 
-          <!-- 已安装：来历、版本、更新、导出、卸载 -->
-          <div v-if="installedPlugins.length" class="instbox">
-            <div class="inbhead">
-              <b>已安装的第三方主题</b>
-              <span class="hint">{{ installedPlugins.length }} 套</span>
-              <div style="flex: 1" />
-              <button class="btn ghost sm" type="button" :disabled="shop.checking" @click="refreshUpdates(true)">
-                {{ shop.checking ? '检查中…' : '检查更新' }}
-              </button>
-            </div>
-            <div class="instlist">
-              <div v-for="p in installedPlugins" :key="p.id" class="inst">
-                <div class="ihead">
-                  <img v-if="p.preview_url" class="ithumb" :src="p.preview_url" alt="" />
-                  <b>{{ p.name }}</b>
-                  <span class="sver">v{{ p.version }}</span>
-                  <span class="smode" :class="p.mode">{{ p.mode === 'dark' ? '深色' : '浅色' }}</span>
-                  <span v-if="updateOf(p) && updateOf(p).has_update" class="iupd">
-                    有新版 v{{ updateOf(p).latest }}
-                  </span>
-                  <span v-else-if="updateOf(p) && updateOf(p).error && updateOf(p).error !== '来源未知'" class="iunk">
-                    {{ updateOf(p).error }}
-                  </span>
-                  <div style="flex: 1" />
-                  <button
-                    v-if="updateOf(p) && updateOf(p).has_update"
-                    class="btn sm primary"
-                    type="button"
-                    :disabled="shop.upgrading === p.id"
-                    @click="upgradeTheme(p)"
-                  >
-                    {{ shop.upgrading === p.id ? '升级中…' : '升级' }}
-                  </button>
-                  <a class="btn ghost sm" :href="`/api/settings/themes/${p.id}/export`" title="导出成 .tmtheme">导出</a>
-                  <button class="btn ghost sm" type="button" @click="uninstallTheme(p)">卸载</button>
-                </div>
-                <div class="imeta">
-                  <a v-if="p.origin_url" :href="p.origin_url" target="_blank" rel="noopener" class="mono">
-                    {{ originLabel(p) }}
-                  </a>
-                  <span v-else class="mono">{{ originLabel(p) }}</span>
-                  <span v-if="p.origin && p.origin.installed_at"> · 装于 {{ p.origin.installed_at.slice(0, 10) }}</span>
-                  <span v-if="p.author"> · {{ p.author }}</span>
-                </div>
-                <div v-if="p.warn" class="storeerr" style="margin-top: 6px">{{ p.warn }}</div>
-              </div>
-            </div>
+          <div v-if="shop.indexError && shop.tab !== 'custom'" class="idxnote">
+            索引没取到：{{ shop.indexError }}
+            <template v-if="shop.indexSource === 'cache'">· 正在用上次缓存的列表，仍可安装</template>
+            <template v-else-if="shop.indexSource === 'builtin'">· 只显示站点自带的示例</template>
           </div>
 
-          <div v-if="shop.items.length" class="storelist">
-            <div v-for="it in shop.items" :key="it.repo + it.path" class="storeitem">
-              <template v-if="it.manifest">
-                <div class="shead">
-                  <span class="sname">{{ it.manifest.name }}</span>
-                  <span class="sver">v{{ it.manifest.version }}</span>
-                  <span class="smode" :class="it.manifest.mode">{{ it.manifest.mode === 'dark' ? '深色' : '浅色' }}</span>
-                  <div class="grow" style="flex: 1" />
-                  <button
-                    class="btn sm primary"
-                    type="button"
-                    :disabled="shop.installing === it.path"
-                    @click="storeInstall(it)"
-                  >
-                    {{ shop.installing === it.path ? '安装中…' : '安装' }}
-                  </button>
-                </div>
-                <div class="sdesc2">{{ it.manifest.desc || '（没有描述）' }}</div>
-                <div class="smeta">
-                  <span class="mono">{{ it.path }}</span>
-                  <span v-if="it.manifest.author"> · {{ it.manifest.author }}</span>
-                  <span v-if="it.manifest.min_version" class="sminver">
-                    · 需要站点 v{{ it.manifest.min_version }}+
-                  </span>
-                </div>
-                <div class="sstrip">
-                  <i
-                    v-for="(v, k) in stripOf(it.manifest)"
-                    :key="k"
-                    :style="{ background: v }"
+          <!-- 精选 / 全部 -->
+          <template v-if="shop.tab === 'featured' || shop.tab === 'all'">
+            <div class="idxgrid">
+              <div
+                v-for="it in (shop.tab === 'featured' ? indexFeatured : indexFiltered)"
+                :key="it.id"
+                class="idxcard"
+              >
+                <div class="shot" :style="shotStyle(it)">
+                  <!-- 兜底色块垫在底下：图没到、图挂了、或正在加载，都不会出现空洞 -->
+                  <span class="shotfallback" :class="it.mode">{{ it.name.slice(0, 2) }}</span>
+                  <img
+                    v-if="it.preview_url && !shotFailed[it.id]"
+                    :src="it.preview_url"
+                    alt=""
+                    loading="lazy"
+                    @error="shotFailed[it.id] = true"
                   />
                 </div>
-              </template>
-              <template v-else>
-                <div class="shead">
-                  <span class="mono">{{ it.path }}</span>
+                <div class="ibody">
+                  <div class="irow">
+                    <b>{{ it.name }}</b>
+                    <span class="sver">v{{ it.version || '1.0.0' }}</span>
+                    <span class="smode" :class="it.mode">{{ it.mode === 'dark' ? '深色' : '浅色' }}</span>
+                  </div>
+                  <div class="idesc">{{ it.desc || '（作者没写描述）' }}</div>
+                  <div class="itags">
+                    <span v-for="t in it.tags" :key="t">{{ t }}</span>
+                    <span v-if="it.author" class="iauthor">{{ it.author }}</span>
+                  </div>
+                  <div class="iact">
+                    <span v-if="installedOf(it)" class="ihave">已安装</span>
+                    <button
+                      v-else
+                      class="btn sm primary"
+                      type="button"
+                      :disabled="shop.installing === it.id"
+                      @click="installIndex(it)"
+                    >
+                      {{ shop.installing === it.id ? '安装中…' : '安装' }}
+                    </button>
+                    <a v-if="it.homepage" class="btn ghost sm" :href="it.homepage" target="_blank" rel="noopener">主页</a>
+                  </div>
                 </div>
-                <div class="storeerr" style="margin-top: 6px">{{ it.error }}</div>
-              </template>
+              </div>
             </div>
-          </div>
+            <p v-if="!indexFiltered.length && !shop.indexBusy" class="hint" style="margin-top: 14px">
+              {{ shop.q ? '没有匹配的主题，换个词试试' : '索引里还没有主题' }}
+            </p>
+            <p v-else-if="shop.tab === 'featured' && shop.index.length > 6" class="hint" style="margin-top: 10px">
+              精选只放前 6 套，切到「全部」看剩下的 {{ shop.index.length - 6 }} 套
+            </p>
+          </template>
+
+          <!-- 自定义源 -->
+          <template v-if="shop.tab === 'custom'">
+            <div class="storerepo" style="margin-top: 12px">
+              <input
+                v-model="shop.repo"
+                class="input mono"
+                placeholder="owner/repo 或 https://github.com/owner/repo"
+                spellcheck="false"
+                @keyup.enter="storeFetch"
+              />
+              <button class="btn" type="button" :disabled="shop.busy || !shop.repo.trim()" @click="storeFetch">
+                {{ shop.busy ? '拉取中…' : '拉取' }}
+              </button>
+              <button
+                class="btn ghost sm"
+                type="button"
+                :disabled="shop.installing === 'example'"
+                title="安装仓库自带的示例主题插件（examples/theme-plugin）"
+                @click="installExample"
+              >
+                {{ shop.installing === 'example' ? '安装中…' : '装示例插件' }}
+              </button>
+            </div>
+            <p class="hint" style="margin-top: 6px">
+              仓库里任意位置的 <code>theme.json</code> 都会被枚举出来；也可以直接填到文件或目录的 GitHub 链接。
+              清单格式见仓库 <code>examples/theme-plugin/README.md</code>
+            </p>
+            <div v-if="shop.error" class="storeerr">{{ shop.error }}</div>
+
+            <div v-if="shop.items.length" class="storelist">
+              <div v-for="it in shop.items" :key="it.repo + it.path" class="storeitem">
+                <template v-if="it.manifest">
+                  <div class="shead">
+                    <span class="sname">{{ it.manifest.name }}</span>
+                    <span class="sver">v{{ it.manifest.version }}</span>
+                    <span class="smode" :class="it.manifest.mode">{{ it.manifest.mode === 'dark' ? '深色' : '浅色' }}</span>
+                    <div class="grow" style="flex: 1" />
+                    <button
+                      class="btn sm primary"
+                      type="button"
+                      :disabled="shop.installing === it.path"
+                      @click="storeInstall(it)"
+                    >
+                      {{ shop.installing === it.path ? '安装中…' : '安装' }}
+                    </button>
+                  </div>
+                  <div class="sdesc2">{{ it.manifest.desc || '（没有描述）' }}</div>
+                  <div class="smeta">
+                    <span class="mono">{{ it.path }}</span>
+                    <span v-if="it.manifest.author"> · {{ it.manifest.author }}</span>
+                    <span v-if="it.manifest.min_version" class="sminver">
+                      · 需要站点 v{{ it.manifest.min_version }}+
+                    </span>
+                  </div>
+                  <div class="sstrip">
+                    <i v-for="(v, k) in stripOf(it.manifest)" :key="k" :style="{ background: v }" />
+                  </div>
+                </template>
+                <template v-else>
+                  <div class="shead">
+                    <span class="mono">{{ it.path }}</span>
+                  </div>
+                  <div class="storeerr" style="margin-top: 6px">{{ it.error }}</div>
+                </template>
+              </div>
+            </div>
+          </template>
+
+          <!-- 已安装：来历、版本、更新、导出、卸载 -->
+          <template v-if="shop.tab === 'installed'">
+            <div v-if="!installedPlugins.length" class="hint" style="margin-top: 14px">
+              还没装第三方主题。到「精选」挑一套，或导入一个 .tmtheme 主题包
+            </div>
+            <div v-else class="instbox" style="margin-top: 12px">
+              <div class="inbhead">
+                <b>已安装的第三方主题</b>
+                <span class="hint">{{ installedPlugins.length }} 套</span>
+                <div style="flex: 1" />
+                <button class="btn ghost sm" type="button" :disabled="shop.checking" @click="refreshUpdates(true)">
+                  {{ shop.checking ? '检查中…' : '检查更新' }}
+                </button>
+              </div>
+              <div class="instlist">
+                <div v-for="p in installedPlugins" :key="p.id" class="inst">
+                  <div class="ihead">
+                    <img
+                      v-if="p.preview_url"
+                      class="ithumb"
+                      :src="p.preview_url"
+                      alt=""
+                      @error="$event.target.style.display = 'none'"
+                    />
+                    <b>{{ p.name }}</b>
+                    <span class="sver">v{{ p.version }}</span>
+                    <span class="smode" :class="p.mode">{{ p.mode === 'dark' ? '深色' : '浅色' }}</span>
+                    <span v-if="updateOf(p) && updateOf(p).has_update" class="iupd">
+                      有新版 v{{ updateOf(p).latest }}
+                    </span>
+                    <span v-else-if="updateOf(p) && updateOf(p).error && updateOf(p).error !== '来源未知'" class="iunk">
+                      {{ updateOf(p).error }}
+                    </span>
+                    <div style="flex: 1" />
+                    <button
+                      v-if="updateOf(p) && updateOf(p).has_update"
+                      class="btn sm primary"
+                      type="button"
+                      :disabled="shop.upgrading === p.id"
+                      @click="upgradeTheme(p)"
+                    >
+                      {{ shop.upgrading === p.id ? '升级中…' : '升级' }}
+                    </button>
+                    <a class="btn ghost sm" :href="`/api/settings/themes/${p.id}/export`" title="导出成 .tmtheme">导出</a>
+                    <button class="btn ghost sm" type="button" @click="uninstallTheme(p)">卸载</button>
+                  </div>
+                  <div class="imeta">
+                    <a v-if="p.origin_url" :href="p.origin_url" target="_blank" rel="noopener" class="mono">
+                      {{ originLabel(p) }}
+                    </a>
+                    <span v-else class="mono">{{ originLabel(p) }}</span>
+                    <span v-if="p.origin && p.origin.installed_at"> · 装于 {{ p.origin.installed_at.slice(0, 10) }}</span>
+                    <span v-if="p.author"> · {{ p.author }}</span>
+                  </div>
+                  <div v-if="p.warn" class="storeerr" style="margin-top: 6px">{{ p.warn }}</div>
+                </div>
+              </div>
+            </div>
+          </template>
         </div>
         <div class="modal-foot">
           <button class="btn" type="button" @click="shop.open = false">关闭</button>
@@ -2099,6 +2274,62 @@ onUnmounted(() => {
 .iunk { font-size: 10.5px; color: var(--ink-4); }
 .sminver { color: var(--warn); }
 .btn.dis { opacity: 0.55; pointer-events: none; }
+
+/* 商店：顶部条 + 分段 + 索引卡片 */
+.storebar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.storetabs { flex: none; }
+.storetabs button {
+  height: 28px; padding: 0 11px; border-radius: 7px; font-size: 12.5px; font-weight: 600;
+  border: 1px solid var(--line); background: transparent; color: var(--ink-3, var(--ink-4));
+  cursor: pointer; transition: color .14s, background .14s, border-color .14s;
+}
+.storetabs button:hover { color: var(--ink); border-color: var(--line-2, var(--line)); }
+.storetabs button.on { color: var(--brand-ink, #fff); background: var(--brand); border-color: transparent; }
+.storeq { flex: 1 1 160px; min-width: 120px; max-width: 240px; height: 30px; }
+.idxnote {
+  margin-top: 10px; padding: 7px 10px; border-radius: 8px; font-size: 11.5px;
+  color: var(--warn); background: var(--warn-soft); border: 1px solid var(--warn-line);
+}
+.idxgrid {
+  display: grid; grid-template-columns: repeat(auto-fill, minmax(196px, 1fr));
+  gap: 12px; margin-top: 14px;
+}
+.idxcard {
+  border: 1px solid var(--line); border-radius: 11px; overflow: hidden;
+  background: var(--surface); display: flex; flex-direction: column;
+  transition: border-color .16s, transform .16s;
+}
+.idxcard:hover { border-color: var(--line-2, var(--line)); transform: translateY(-1px); }
+.idxcard .shot {
+  position: relative; height: 92px; background: var(--bg-2, var(--surface-2));
+  overflow: hidden;
+}
+.idxcard .shot img {
+  position: absolute; inset: 0; width: 100%; height: 100%;
+  object-fit: cover; object-position: top center; display: block;
+}
+.shotfallback {
+  position: absolute; inset: 0; display: grid; place-items: center;
+  font-size: 20px; font-weight: 700; letter-spacing: -.02em;
+  color: rgba(255, 255, 255, .86);
+}
+.shotfallback.light { color: rgba(20, 22, 26, .74); }
+.idxcard .ibody { padding: 9px 11px 11px; display: flex; flex-direction: column; gap: 5px; flex: 1; }
+.idxcard .irow { display: flex; align-items: center; gap: 6px; }
+.idxcard .irow b { font-size: 13px; font-weight: 650; letter-spacing: -.01em; }
+.idxcard .idesc {
+  font-size: 11.5px; line-height: 1.5; color: var(--ink-3, var(--ink-4));
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+}
+.itags { display: flex; flex-wrap: wrap; gap: 4px; font-size: 10.5px; }
+.itags span {
+  padding: 1px 6px; border-radius: 5px; color: var(--ink-3, var(--ink-4));
+  background: rgba(var(--ink-rgb, 255, 255, 255), .06);
+}
+.itags .iauthor { background: transparent; padding: 1px 0; color: var(--ink-4); }
+.iact { display: flex; align-items: center; gap: 6px; margin-top: auto; padding-top: 4px; }
+.iact .btn { height: 26px; padding: 0 10px; font-size: 12px; }
+.ihave { font-size: 11.5px; font-weight: 650; color: var(--brand); }
 .ctag {
   display: inline-flex;
   align-items: center;

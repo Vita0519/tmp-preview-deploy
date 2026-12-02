@@ -145,8 +145,9 @@ def main() -> int:
 
     print("\n[6] 限流（60 秒 5 次，跑完自动恢复）")
     codes = []
-    for _ in range(6):
-        code, _ = admin.req("POST", "/api/settings/themes/preview", {"repo": "not-a-repo-input!!"})
+    # 用一个「格式合法但不存在」的仓库：格式不对的输入压根不占配额（不联网就不该被限）
+    for i in range(6):
+        code, _ = admin.req("POST", "/api/settings/themes/preview", {"repo": f"nobody/definitely-not-{sfx}-{i}"})
         codes.append(code)
     # 前一轮可能已经用掉几次配额，所以只要求「最后一次被挡」，不写死第几次开始挡
     check("连点会被限流", codes[-1] == 429 and 200 in codes, codes)

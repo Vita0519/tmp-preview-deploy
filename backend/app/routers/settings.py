@@ -238,10 +238,10 @@ async def themes_preview(body: dict = ..., user: dict = Depends(admin_user)):
     repo = str(body.get("repo") or "").strip()
     if not repo:
         raise HTTPException(status_code=422, detail="请填写仓库")
-    ok, wait = theme.rate_ok("store_preview")
-    if not ok:
-        raise HTTPException(status_code=429, detail=f"查得太快了，{wait} 秒后再试（GitHub 未认证限额 60 次/小时）")
-    return theme.store_preview(repo)
+    res = theme.store_preview(repo)
+    if res.pop("rate_limited", False):
+        raise HTTPException(status_code=429, detail=res.get("error") or "查得太快了，稍后再试")
+    return res
 
 
 @router.post("/themes/install")
@@ -288,6 +288,42 @@ def themes_upgrade(pid: str, user: dict = Depends(admin_user)):
     except Exception as e:  # noqa: BLE001
         raise HTTPException(status_code=502, detail=f"从 GitHub 拉取失败：{e}") from e
     log_event("settings", user["id"], None, f"升级主题 {meta.get('name', pid)} → {meta.get('version', '')}")
+    return {"ok": True, "plugin": meta, "theme": _theme_payload()}
+
+
+@router.get("/themes/index")
+def themes_index(force: bool = False, user: dict = Depends(admin_user)):
+    """主题索引：精选/全部列表的来源。三级缓存，拉不到只降级不报错。"""
+    return {"ok": True, **theme.load_index(force)}
+
+
+@router.get("/themes/preview-image")
+def themes_remote_preview(repo: str, path: str, ref: str = "", user: dict = Depends(admin_user)):
+    """索引里主题的预览图代理（磁盘缓存 24h）：不让浏览器直连 GitHub。"""
+    from fastapi.responses import Response
+
+    try:
+        raw = theme.remote_preview(repo, ref, path)
+    except ValueError as e:
+        raise HTTPException(status_code=422, detail=str(e)) from e
+    except Exception as e:  # noqa: BLE001
+        raise HTTPException(status_code=502, detail=f"取预览图失败：{str(e)[:120]}") from e
+    return Response(raw, media_type="image/png", headers={"Cache-Control": "max-age=86400"})
+
+
+@router.post("/themes/install-index")
+def themes_install_index(body: dict = ..., user: dict = Depends(admin_user)):
+    """按索引条目安装：前端只传 id，repo/path 由服务端自己从索引里查。"""
+    pid = str(body.get("id") or "").strip()
+    if not pid:
+        raise HTTPException(status_code=422, detail="缺少主题 id")
+    try:
+        meta = theme.install_from_index(pid)
+    except ValueError as e:
+        raise HTTPException(status_code=422, detail=str(e)) from e
+    except Exception as e:  # noqa: BLE001
+        raise HTTPException(status_code=502, detail=f"从 GitHub 拉取失败：{str(e)[:160]}") from e
+    log_event("settings", user["id"], None, f"安装主题 {meta.get('name', pid)}")
     return {"ok": True, "plugin": meta, "theme": _theme_payload()}
 
 

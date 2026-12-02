@@ -901,6 +901,14 @@ def store_preview(repo_input: str) -> dict:
         parsed = parse_repo_input(repo_input)
     except ValueError as e:
         return {"ok": False, "error": str(e), "items": []}
+    # 限流只算「真的要打 GitHub」的请求：格式就不对的输入不占配额，
+    # 缓存命中也在上面提前返回了，不占配额。
+    ok, wait = rate_ok("store_preview")
+    if not ok:
+        return {
+            "ok": False, "items": [], "rate_limited": True,
+            "error": f"查得太快了，{wait} 秒后再试（GitHub 未认证限额 60 次/小时）",
+        }
     repo, ref, path = parsed["repo"], parsed["ref"], parsed["path"]
     try:
         if path:
@@ -965,3 +973,216 @@ def upgrade(pid: str) -> dict:
     if m.get("builtin"):
         raise ValueError("内置主题跟随站点版本更新，不需要单独升级")
     return store_install(o["repo"], o.get("ref", ""), o["path"])
+
+
+# ---------------------------------------------------------------- 主题索引（S2）
+# 索引是一份 index.json，放在独立仓库（默认 Vita0519/tmp-preview-themes），
+# 站点按 URL 拉、三级缓存兜底。索引挂了商店不能白屏，所以永远有东西可看。
+INDEX_MAX = 512 * 1024
+INDEX_TTL = 1800           # 进程内缓存 30 分钟
+INDEX_DISK_TTL = 30 * 24 * 3600  # 磁盘缓存放一个月都还能当「离线可用」
+_index_cache: dict[str, object] = {"at": 0.0, "data": None}
+INDEX_DISK = Path(config.DATA_DIR) / "themes" / "index-cache.json"
+PREVIEW_CACHE = Path(config.DATA_DIR) / "themes" / ".preview"
+PREVIEW_REMOTE_TTL = 24 * 3600
+
+
+def index_urls() -> list[str]:
+    raw = str(getattr(config, "THEME_INDEX_URLS", "") or "")
+    return [u.strip() for u in raw.split(",") if u.strip()]
+
+
+def _index_candidates(url: str) -> list[str]:
+    """同一条索引的几条通道：原件 → jsDelivr 两家节点。
+
+    raw.githubusercontent.com 在部分网络下会被重置，jsDelivr 往往还活着。
+    """
+    out = [url]
+    m = re.match(r"^https?://raw\.githubusercontent\.com/([^/]+)/([^/]+)/([^/]+)/(.+)$", url)
+    if m:
+        gh = f"gh/{m.group(1)}/{m.group(2)}@{m.group(3)}/{m.group(4)}"
+        out += [f"https://cdn.jsdelivr.net/{gh}", f"https://fastly.jsdelivr.net/{gh}"]
+    return out
+
+
+def builtin_index() -> list[dict]:
+    """兜底精选：站点自带的示例插件。索引全挂时，商店里至少还有这一个能装。"""
+    d = config.BASE_DIR / "examples" / "theme-plugin"
+    try:
+        m = _manifest_from_raw((d / "theme.json").read_bytes(), "builtin-index")
+    except Exception:  # noqa: BLE001
+        return []
+    has_png = (PLUGINS_DIR / m["id"] / "preview.png").is_file()
+    return [{
+        "id": m["id"], "name": m["name"], "author": m.get("author", ""),
+        "desc": m.get("desc", ""), "mode": m["mode"], "version": m.get("version", ""),
+        "tags": ["示例"], "repo": "", "ref": "", "path": "",
+        "min_version": m.get("min_version", ""), "homepage": m.get("homepage", ""),
+        # 没装的时候仓库里那张图没有 HTTP 出口，宁可不给（前端退回合成色块）
+        "preview_url": f"/api/settings/themes/{m['id']}/preview.png" if has_png else "",
+        "installable": False, "local": "example",
+    }]
+
+
+def _parse_index(raw: bytes) -> list[dict]:
+    if len(raw) > INDEX_MAX:
+        raise ValueError(f"index.json 超过 {INDEX_MAX // 1024}KB 上限")
+    try:
+        doc = json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as e:
+        raise ValueError(f"index.json 不是合法 JSON：{e}") from e
+    themes = doc.get("themes") if isinstance(doc, dict) else doc
+    if not isinstance(themes, list):
+        raise ValueError("index.json 里缺少 themes 数组")
+    out: list[dict] = []
+    seen: set[str] = set()
+    for t in themes[:200]:
+        if not isinstance(t, dict):
+            continue
+        pid = str(t.get("id") or "").strip().lower()
+        if not ID_RE.match(pid) or pid in seen:
+            continue
+        repo = str(t.get("repo") or "").strip()
+        path = str(t.get("path") or "").strip().lstrip("/")
+        if not re.match(r"^[\w.-]+/[\w.-]+$", repo) or not path:
+            continue  # 装不了的条目直接跳过，不在界面上留死链
+        seen.add(pid)
+        pv = str(t.get("preview") or "").strip().lstrip("/")
+        accent = str(t.get("accent") or "").strip().lower()
+        if not re.match(r"^#[0-9a-f]{6}$", accent):
+            accent = ""  # 卡片头图没图时用它派生底色，没有就由前端按 id 派生
+        out.append({
+            "id": pid,
+            "name": str(t.get("name") or pid)[:40],
+            "author": str(t.get("author") or "")[:60],
+            "desc": str(t.get("desc") or "")[:200],
+            "mode": "light" if str(t.get("mode") or "dark").lower() == "light" else "dark",
+            "version": str(t.get("version") or "")[:20],
+            "accent": accent,
+            "tags": [str(x)[:16] for x in (t.get("tags") or [])][:6],
+            "repo": repo,
+            "ref": str(t.get("ref") or "")[:60],
+            "path": path[:200],
+            "min_version": str(t.get("min_version") or "")[:20],
+            "homepage": str(t.get("homepage") or "")[:200],
+            "preview_url": (
+                "/api/settings/themes/preview-image?repo=" + urllib.parse.quote(repo, safe="")
+                + "&path=" + urllib.parse.quote(pv, safe="")
+                + (("&ref=" + urllib.parse.quote(str(t.get("ref") or ""), safe="")) if t.get("ref") else "")
+            ) if pv else "",
+            "installable": True,
+            "local": "",
+        })
+    if not out:
+        raise ValueError("index.json 里没有可用的主题条目（需要 id + repo + path）")
+    return out
+
+
+def _read_index_disk() -> list[dict] | None:
+    try:
+        doc = json.loads(INDEX_DISK.read_text(encoding="utf-8"))
+        items = doc.get("items")
+        if isinstance(items, list) and items:
+            return items
+    except (OSError, json.JSONDecodeError, AttributeError):
+        pass
+    return None
+
+
+def _write_index_disk(items: list[dict]) -> None:
+    try:
+        INDEX_DISK.parent.mkdir(parents=True, exist_ok=True)
+        INDEX_DISK.write_text(
+            json.dumps({"saved_at": _now(), "items": items}, ensure_ascii=False), encoding="utf-8"
+        )
+    except OSError:
+        pass
+
+
+def load_index(force: bool = False) -> dict:
+    """三级缓存取索引：进程内 30 分钟 → 磁盘快照 → 内置精选。
+
+    任何一级失败都不抛异常，把原因塞进 error 让界面说人话（商店不能因为外网挂了就白屏）。
+    """
+    import time
+
+    now = time.monotonic()
+    cached = _index_cache["data"]
+    if not force and cached is not None and now - float(_index_cache["at"] or 0) < INDEX_TTL:
+        return dict(cached)  # type: ignore[arg-type]
+    items: list[dict] = []
+    source = ""
+    error = ""
+    for url in index_urls():
+        for cand in _index_candidates(url):
+            try:
+                raw = _http_get(cand, timeout=10)
+            except Exception as e:  # noqa: BLE001 - 换下一条通道
+                error = f"{cand.split('/')[2]}: {str(e)[:120]}"
+                continue
+            try:
+                items = _parse_index(raw)
+            except ValueError as e:
+                error = str(e)[:160]
+                continue
+            source = "network"
+            error = ""
+            break
+        if items:
+            break
+    if items:
+        _write_index_disk(items)
+    elif (disk := _read_index_disk()) is not None:
+        items, source = disk, "cache"
+    else:
+        items, source = builtin_index(), "builtin"
+        if not error:
+            error = "还没有配置主题索引（THEME_INDEX_URLS）"
+    data = {"items": items, "source": source, "error": error, "count": len(items)}
+    _index_cache["at"] = now
+    _index_cache["data"] = data
+    return dict(data)
+
+
+def remote_preview(repo: str, ref: str, path: str) -> bytes:
+    """代理索引里主题的 preview.png：磁盘缓存 24 小时。
+
+    不让浏览器直连 GitHub，一是外网不一定通，二是不想把访客 IP 交给第三方。
+    """
+    import hashlib
+    import time
+
+    if not re.match(r"^[\w.-]+/[\w.-]+$", str(repo or "")):
+        raise ValueError("仓库格式不对")
+    p = str(path or "").strip().lstrip("/")
+    if not p or ".." in p.split("/"):
+        raise ValueError("预览图路径不对")
+    key = hashlib.sha1(f"{repo}@{ref}:{p}".encode()).hexdigest()[:20]
+    f = PREVIEW_CACHE / f"{key}.png"
+    try:
+        if f.is_file() and time.time() - f.stat().st_mtime < PREVIEW_REMOTE_TTL:
+            return f.read_bytes()
+    except OSError:
+        pass
+    raw = _fetch_file(repo, ref or "HEAD", p, timeout=12)
+    if raw[:4] != b"\x89PNG" or len(raw) > PREVIEW_MAX:
+        raise ValueError("预览图不是 PNG 或超出 256KB")
+    try:
+        PREVIEW_CACHE.mkdir(parents=True, exist_ok=True)
+        f.write_bytes(raw)
+    except OSError:
+        pass
+    return raw
+
+
+def install_from_index(pid: str) -> dict:
+    """按索引条目安装（前端只知道 id，不自己拼 repo/path，少一处被改参数的地方）。"""
+    for it in load_index().get("items", []):
+        if it["id"] != str(pid or "").strip().lower():
+            continue
+        if it.get("local") == "example":
+            return install_from_dir(config.BASE_DIR / "examples" / "theme-plugin", "example")
+        if not it.get("repo") or not it.get("path"):
+            raise ValueError("这个条目装不了（缺少仓库或路径）")
+        return store_install(it["repo"], it.get("ref", ""), it["path"])
+    raise ValueError("索引里没有这个主题，刷新一下商店再试")
