@@ -19,9 +19,22 @@ import sys
 import time
 from pathlib import Path
 
-# 脚本在 backend/tools/ 下，直接把 backend/ 放进 sys.path，
-# 这样 `python /app/backend/tools/reset_pw.py` 也能 import app.*
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+# 往上找到含 app/security.py 的那层（正常就是 backend/），放进 sys.path。
+# 这样 `python /app/backend/tools/reset_pw.py` 能 import app.*。
+# 找不到时再试几个常见位置——**临时 `docker cp` 到 /tmp 也能直接跑**，
+# 不用先 mkdir /app/backend/tools 把目录结构补齐。
+def _backend_root() -> Path:
+    here = Path(__file__).resolve()
+    for p in here.parents:
+        if (p / "app" / "security.py").exists():
+            return p
+    for guess in (Path("/app/backend"), Path.cwd() / "backend", here.parents[1]):
+        if (guess / "app" / "security.py").exists():
+            return guess
+    return here.parents[1]
+
+
+sys.path.insert(0, str(_backend_root()))
 
 from app.config import DB_PATH  # noqa: E402
 from app.security import hash_password  # noqa: E402
@@ -59,16 +72,28 @@ def list_users(conn: sqlite3.Connection) -> list[sqlite3.Row]:
     ).fetchall()
 
 
+def _w(s: str) -> int:
+    """终端显示宽度：中文/全角占 2 格，f-string 的 :<16 按字符数算会错位。"""
+    return sum(2 if ord(c) > 0x2E80 else 1 for c in s)
+
+
+def _pad(s: str, width: int) -> str:
+    return s + " " * max(0, width - _w(s))
+
+
 def print_users(rows: list[sqlite3.Row]) -> None:
     if not rows:
         sys.exit("库里一个账号都没有。清空 /data/db.sqlite3 后重启容器会自动重建管理员。")
-    print("\n  序号  账号              角色        状态    在线会话")
-    print("  " + "-" * 52)
+    print("\n   #   账号              角色      状态    会话")
+    print("  " + "-" * 50)
     for i, r in enumerate(rows, 1):
         role = {"admin": "管理员", "publisher": "可发布", "viewer": "仅浏览"}.get(r["role"], r["role"])
         state = "启用" if r["active"] else "停用"
-        name = r["username"] if r["username"] == r["display_name"] else f"{r['username']}（{r['display_name']}）"
-        print(f"  {i:>4}  {name:<16}  {role:<8}  {state:<6}  {r['sess']:>4}")
+        name = r["username"]
+        dn = (r["display_name"] or "").strip()
+        if dn and dn != r["username"]:
+            name = f"{r['username']}（{dn}）"
+        print(f"  {i:>2}   {_pad(name, 18)}{_pad(role, 10)}{_pad(state, 8)}{r['sess']:>4}")
     print()
 
 
