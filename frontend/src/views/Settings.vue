@@ -1,5 +1,5 @@
 <script setup>
-import { computed, onMounted, onUnmounted, reactive, ref } from 'vue'
+import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { api } from '../api'
 import { applyTagRules, confirmAction, store, toast } from '../store'
 import { fmtBytes, relTime } from '../format'
@@ -157,7 +157,75 @@ function resetTheme() {
 }
 
 // ---------------- 主题商店 ----------------
-const shop = reactive({ open: false, repo: '', busy: false, items: [], error: '', installing: '' })
+const shop = reactive({
+  open: false, repo: '', busy: false, items: [], error: '', installing: '',
+  importing: false, upgrading: '', updates: {}, checking: false,
+})
+
+/** 装进来的（非内置）主题：商店面板里按来历管理 */
+const installedPlugins = computed(() => plugins.value.filter((p) => !p.builtin))
+const updateOf = (p) => shop.updates[p.id] || null
+
+function originLabel(p) {
+  const o = p.origin || {}
+  if (!o.repo) {
+    if (o.kind === 'example') return '站点示例插件'
+    if (o.kind === 'file') return '本地导入'
+    return '来源未知（老版本安装）'
+  }
+  return o.ref ? `${o.repo}@${o.ref}` : o.repo
+}
+
+async function refreshUpdates(force = false) {
+  if (!installedPlugins.value.length) return
+  shop.checking = true
+  try {
+    const d = await api.get(`/api/settings/themes/updates${force ? '?force=true' : ''}`)
+    shop.updates = d.items || {}
+  } catch {
+    // 查更新是锦上添花，网络不通就不打扰用户
+  } finally {
+    shop.checking = false
+  }
+}
+
+async function upgradeTheme(p) {
+  shop.upgrading = p.id
+  try {
+    const d = await api.post(`/api/settings/themes/${p.id}/upgrade`)
+    plugins.value = d.theme.plugins || []
+    toast(`「${p.name}」已升级到 v${d.plugin.version}`)
+    refreshUpdates(true)
+  } catch (e) {
+    toast(e.message || '升级失败', 'err')
+  } finally {
+    shop.upgrading = ''
+  }
+}
+
+async function importBundle(file) {
+  shop.importing = true
+  const fd = new FormData()
+  fd.append('file', file)
+  try {
+    const d = await api.postForm('/api/settings/themes/import', fd)
+    plugins.value = d.theme.plugins || []
+    toast(`已导入「${d.plugin.name}」`)
+  } catch (e) {
+    toast(e.message || '导入失败', 'err')
+  } finally {
+    shop.importing = false
+  }
+}
+
+function pickBundle(e) {
+  const f = e.target.files && e.target.files[0]
+  e.target.value = '' // 清空，同一个文件再选一次也能触发
+  if (f) importBundle(f)
+}
+
+// 打开商店才回源查更新：渲染热路径上不能打外网
+watch(() => shop.open, (v) => v && refreshUpdates())
 
 async function storeFetch() {
   if (!shop.repo.trim()) return
@@ -1621,12 +1689,65 @@ onUnmounted(() => {
             >
               {{ shop.installing === 'example' ? '安装中…' : '装示例插件' }}
             </button>
+            <label class="btn ghost sm" :class="{ dis: shop.importing }" title="导入 .tmtheme 主题包">
+              {{ shop.importing ? '导入中…' : '导入主题包' }}
+              <input type="file" accept=".tmtheme,.zip" hidden @change="pickBundle" />
+            </label>
           </div>
           <p class="hint" style="margin-top: 6px">
             仓库里任意位置的 <code>theme.json</code> 都会被枚举出来；也可以直接填到文件或目录的 GitHub 链接。
             清单格式见仓库 <code>examples/theme-plugin/README.md</code>
           </p>
           <div v-if="shop.error" class="storeerr">{{ shop.error }}</div>
+
+          <!-- 已安装：来历、版本、更新、导出、卸载 -->
+          <div v-if="installedPlugins.length" class="instbox">
+            <div class="inbhead">
+              <b>已安装的第三方主题</b>
+              <span class="hint">{{ installedPlugins.length }} 套</span>
+              <div style="flex: 1" />
+              <button class="btn ghost sm" type="button" :disabled="shop.checking" @click="refreshUpdates(true)">
+                {{ shop.checking ? '检查中…' : '检查更新' }}
+              </button>
+            </div>
+            <div class="instlist">
+              <div v-for="p in installedPlugins" :key="p.id" class="inst">
+                <div class="ihead">
+                  <img v-if="p.preview_url" class="ithumb" :src="p.preview_url" alt="" />
+                  <b>{{ p.name }}</b>
+                  <span class="sver">v{{ p.version }}</span>
+                  <span class="smode" :class="p.mode">{{ p.mode === 'dark' ? '深色' : '浅色' }}</span>
+                  <span v-if="updateOf(p) && updateOf(p).has_update" class="iupd">
+                    有新版 v{{ updateOf(p).latest }}
+                  </span>
+                  <span v-else-if="updateOf(p) && updateOf(p).error && updateOf(p).error !== '来源未知'" class="iunk">
+                    {{ updateOf(p).error }}
+                  </span>
+                  <div style="flex: 1" />
+                  <button
+                    v-if="updateOf(p) && updateOf(p).has_update"
+                    class="btn sm primary"
+                    type="button"
+                    :disabled="shop.upgrading === p.id"
+                    @click="upgradeTheme(p)"
+                  >
+                    {{ shop.upgrading === p.id ? '升级中…' : '升级' }}
+                  </button>
+                  <a class="btn ghost sm" :href="`/api/settings/themes/${p.id}/export`" title="导出成 .tmtheme">导出</a>
+                  <button class="btn ghost sm" type="button" @click="uninstallTheme(p)">卸载</button>
+                </div>
+                <div class="imeta">
+                  <a v-if="p.origin_url" :href="p.origin_url" target="_blank" rel="noopener" class="mono">
+                    {{ originLabel(p) }}
+                  </a>
+                  <span v-else class="mono">{{ originLabel(p) }}</span>
+                  <span v-if="p.origin && p.origin.installed_at"> · 装于 {{ p.origin.installed_at.slice(0, 10) }}</span>
+                  <span v-if="p.author"> · {{ p.author }}</span>
+                </div>
+                <div v-if="p.warn" class="storeerr" style="margin-top: 6px">{{ p.warn }}</div>
+              </div>
+            </div>
+          </div>
 
           <div v-if="shop.items.length" class="storelist">
             <div v-for="it in shop.items" :key="it.repo + it.path" class="storeitem">
@@ -1649,6 +1770,9 @@ onUnmounted(() => {
                 <div class="smeta">
                   <span class="mono">{{ it.path }}</span>
                   <span v-if="it.manifest.author"> · {{ it.manifest.author }}</span>
+                  <span v-if="it.manifest.min_version" class="sminver">
+                    · 需要站点 v{{ it.manifest.min_version }}+
+                  </span>
                 </div>
                 <div class="sstrip">
                   <i
@@ -1929,11 +2053,52 @@ onUnmounted(() => {
 }
 .shead { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .sname { font-size: 13px; font-weight: 650; letter-spacing: -0.01em; }
+/* 明暗徽章（商店条目 / 已安装行通用；卡片里的 .scard .smode 会覆盖 margin） */
+.smode {
+  flex: 0 0 auto;
+  font-size: 9.5px;
+  font-weight: 650;
+  padding: 1px 6px;
+  border-radius: 999px;
+  letter-spacing: 0.02em;
+  border: 1px solid var(--line-2, var(--line));
+  color: var(--ink-3, var(--ink-4));
+}
+.smode.dark { background: rgba(255, 255, 255, 0.08); }
+.smode.light { background: rgba(20, 22, 26, 0.06); }
 .sver { font-size: 11px; color: var(--ink-4); font-family: var(--mono); }
 .sdesc2 { margin-top: 5px; font-size: 12px; color: var(--ink-2); line-height: 1.5; }
 .smeta { margin-top: 4px; font-size: 11px; color: var(--ink-4); word-break: break-all; }
 .sstrip { display: flex; height: 14px; border-radius: 5px; overflow: hidden; margin-top: 9px; border: 1px solid var(--line-2); }
 .sstrip i { flex: 1 1 0; }
+/* 已安装主题：来历 + 版本 + 更新/导出/卸载 */
+.instbox { margin-top: 16px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); overflow: hidden; }
+.inbhead { display: flex; align-items: center; gap: 8px; padding: 9px 12px; border-bottom: 1px solid var(--line); font-size: 12.5px; }
+.inbhead b { font-weight: 650; letter-spacing: -0.01em; }
+.instlist { display: flex; flex-direction: column; }
+.inst { padding: 10px 12px; border-top: 1px solid var(--line); }
+.inst:first-child { border-top: 0; }
+.ihead { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; }
+.ihead b { font-size: 13px; font-weight: 650; letter-spacing: -0.01em; }
+.ithumb {
+  flex: 0 0 auto;
+  width: 40px;
+  height: 28px;
+  border-radius: 6px;
+  object-fit: cover;
+  border: 1px solid var(--line-2, var(--line));
+  background: var(--bg-2, var(--surface-2));
+}
+.imeta { margin-top: 4px; font-size: 11px; color: var(--ink-4); word-break: break-all; }
+.imeta a { color: var(--brand); text-decoration: none; }
+.imeta a:hover { text-decoration: underline; }
+.iupd {
+  font-size: 10.5px; font-weight: 650; padding: 1px 6px; border-radius: 5px;
+  color: var(--rec-ink, #2b1a00); background: var(--rec, #ef9f27);
+}
+.iunk { font-size: 10.5px; color: var(--ink-4); }
+.sminver { color: var(--warn); }
+.btn.dis { opacity: 0.55; pointer-events: none; }
 .ctag {
   display: inline-flex;
   align-items: center;

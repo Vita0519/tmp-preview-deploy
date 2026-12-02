@@ -81,6 +81,56 @@ cleaned = theme._manifest_from_raw(raw, "plugin")["vars"]
 check("清单里写 --brand-ink 会被丢掉", "--brand-ink" not in cleaned, cleaned)
 check("清单里写 --rec 会保留（推荐金可由主题覆盖）", cleaned.get("--rec") == "#111111", cleaned)
 
+# ---------------------------------------------------------------- 值白名单（S1）
+print("\n[令牌值白名单]")
+# 主题是第三方内容：值能写外链 url() 就等于给每位访客塞了一个外连打点，
+# 未闭合的括号/引号还会吞掉 :root 里后续所有令牌。以下用例必须一律拒收。
+EVIL = [
+    ("--bg", "url(https://evil.example/x.png)"),
+    ("--bg", "url(//evil.example/x.png)"),
+    ('--bg', 'image-set("https://evil.example/x.png" 1x)'),
+    ("--bg", "#fff;background:url(https://e/x)"),
+    ("--bg", "expression(alert(1))"),
+    ("--bg", "#fff}body{color:red"),
+    ("--ink", "\\65 vil"),          # CSS 转义能拼出任意字符
+    ("--bg", "@import 'x.css'"),
+    ("--bg", "rgb(0,0,0"),          # 未闭合括号会吞掉后面所有令牌
+    ("--bg", '#fff"'),              # 未闭合引号同理
+]
+for key, val in EVIL:
+    try:
+        theme._manifest_from_raw(
+            json.dumps({"id": "evil", "name": "x", "vars": {key: val}}).encode(), "plugin")
+        check(f"拒收 {val[:34]!r}", False, "竟然通过了")
+    except ValueError:
+        check(f"拒收 {val[:34]!r}", True)
+
+# 内联 data:image 是唯一放行的 url()（内置主题的下拉箭头就是这种）
+try:
+    kept = theme._manifest_from_raw(json.dumps({
+        "id": "data-ok", "name": "x",
+        "vars": {"--select-arrow": 'url("data:image/svg+xml,%3Csvg/%3E")'},
+    }).encode(), "plugin")["vars"]
+    check("内联 data:image 仍可安装", "--select-arrow" in kept, kept)
+except ValueError as e:
+    check("内联 data:image 仍可安装", False, str(e))
+
+# 合法写法不能被误伤：内置四套 + 示例插件全部要过
+for label, path in [("内置四套", None)] + [
+        (p.stem, p) for p in sorted((ROOT / "backend/app/builtin_themes").glob("*.json"))]:
+    try:
+        if path is None:
+            continue
+        theme._manifest_from_raw(path.read_bytes(), "builtin")
+        check(f"{label} 通过白名单", True)
+    except ValueError as e:
+        check(f"{label} 通过白名单", False, str(e))
+try:
+    theme._manifest_from_raw((ROOT / "examples/theme-plugin/theme.json").read_bytes(), "example")
+    check("示例插件通过白名单", True)
+except ValueError as e:
+    check("示例插件通过白名单", False, str(e))
+
 
 for accent, want in (("#2563eb", "#ffffff"), ("#94a3b8", theme.INK_ON_LIGHT), ("#f8fafc", theme.INK_ON_LIGHT)):
     got = theme.on_accent(accent)
