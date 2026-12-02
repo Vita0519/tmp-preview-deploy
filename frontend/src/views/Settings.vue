@@ -1139,7 +1139,7 @@ onUnmounted(() => {
               <span v-else class="hint">主题清单没读到，刷新一下页面</span>
               <span class="hint">
                 每套主题是一份 theme.json 语义令牌清单（画布、容器、文字、描边、阴影）。
-                内置「玄夜」（深）与「象牙」（浅）；点一下即时预览，「保存更改」后才对访客生效
+                内置四套（玄夜 / 象牙 / 纸感 / 刻度）；点一下即时预览，「保存更改」后才对访客生效
               </span>
             </div>
 
@@ -2301,12 +2301,12 @@ onUnmounted(() => {
 }
 .idxcard:hover { border-color: var(--line-2, var(--line)); transform: translateY(-1px); }
 .idxcard .shot {
-  position: relative; height: 92px; background: var(--bg-2, var(--surface-2));
+  position: relative; height: 112px; background: var(--bg-2, var(--surface-2));
   overflow: hidden;
 }
 .idxcard .shot img {
   position: absolute; inset: 0; width: 100%; height: 100%;
-  object-fit: cover; object-position: top center; display: block;
+  object-fit: cover; object-position: center; display: block;
 }
 .shotfallback {
   position: absolute; inset: 0; display: grid; place-items: center;

@@ -952,12 +952,17 @@ def store_install(repo: str, ref: str, path: str) -> dict:
         origin={"repo": repo, "ref": ref or "", "path": path, "kind": "store"},
     )
     # 预览图有就带上，失败不影响安装
+    saved = False
     for name in ("preview.png", path.rsplit("/", 1)[0] + "/preview.png" if "/" in path else ""):
-        if name:
+        if name and not saved:
             try:
                 save_preview(meta["id"], _fetch_file(repo, ref or "HEAD", name))
+                saved = True
             except Exception:  # noqa: BLE001
                 pass
+    if saved:
+        # preview_url 是按「磁盘上有没有那张图」算的，所以要重新取一次元信息
+        meta = _meta(all_manifests()[meta["id"]])
     return meta
 
 
