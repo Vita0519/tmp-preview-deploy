@@ -9,7 +9,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from smoke_test import Client, check, FAIL, PASS, multipart  # noqa: E402
+from smoke_test import Client, check, FAIL, PASS, is_portal_home, multipart  # noqa: E402
 
 PAGE = b'<!doctype html><meta charset="utf-8"><h1>v</h1>'
 
@@ -80,7 +80,7 @@ def main():
         code, _ = guest.req("GET", f"/v/{slug}", raw=True)
         if vis == "private":
             gcode, gloc = guest.probe(f"/v/{slug}")
-            check("匿名打开 private → 302 回门户", gcode == 302 and gloc.startswith("/portal"), f"{gcode} {gloc}")
+            check("匿名打开 private → 302 回门户", gcode == 302 and is_portal_home(gloc), f"{gcode} {gloc}")
         else:
             check(f"匿名打开 {vis} → 200", code == 200, code)
 
@@ -101,7 +101,7 @@ def main():
     code, _ = mate.login(mate_name, mate_pw)
     check("成员登录", code == 200, code)
     code, loc = mate.probe(f"/v/{slugs['private']}")
-    check("其他 publisher 打开别人的 private → 302 回门户", code == 302 and loc.startswith("/portal"), f"{code} {loc}")
+    check("其他 publisher 打开别人的 private → 302 回门户", code == 302 and is_portal_home(loc), f"{code} {loc}")
     code, _ = c.req("GET", f"/v/{slugs['private']}", raw=True)
     check("管理员打开 private → 200", code == 200, code)
     code, _ = mate.req("GET", f"/v/{slugs['link']}", raw=True)
@@ -120,7 +120,7 @@ def main():
     check("批量设为仅自己", code == 200 and d.get("done") == 1, d)
     check("改为私有不影响 owner", c.req("GET", f"/v/{slugs['portal']}", raw=True)[0] == 200)
     acode, aloc = anon(base).probe(f"/v/{slugs['portal']}")
-    check("改为私有后匿名 302 回门户", acode == 302 and aloc.startswith("/portal"), f"{acode} {aloc}")
+    check("改为私有后匿名 302 回门户", acode == 302 and is_portal_home(aloc), f"{acode} {aloc}")
 
     code, d = c.req("POST", "/api/projects/bulk", {
         "slugs": [slugs["portal"]], "action": "visibility", "visibility": "bogus",

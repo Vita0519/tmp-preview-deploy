@@ -106,7 +106,7 @@ def main() -> int:
     check("过期后被剔除", not any(p_portal in t for t in titles2), p_portal)
 
     print("[5] 门户自动发现与入口")
-    code, _, portal = admin.fetch("/portal")
+    code, _, portal = admin.fetch("/")
     check("门户 200", code == 200, code)
     check("head 里有 alternate",
           'type="application/rss+xml"' in portal and 'href="/rss.xml"' in portal)

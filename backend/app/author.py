@@ -83,9 +83,12 @@ def normalize(raw) -> dict:
     return out
 
 
-def load() -> dict:
-    """读作者名片；库里没有（或坏数据）时返回出厂默认值，而不是空白的张三李四。"""
-    raw = get_setting("author") or ""
+def load(conn=None) -> dict:
+    """读作者名片；库里没有（或坏数据）时返回出厂默认值，而不是空白的张三李四。
+
+    conn 可选：门户渲染时传进来复用同一条连接，别为一张名片再开一次库。
+    """
+    raw = get_setting("author", conn=conn) or ""
     if not raw:
         return defaults()
     try:

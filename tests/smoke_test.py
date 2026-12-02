@@ -19,6 +19,15 @@ from http.cookiejar import CookieJar
 PASS, FAIL = [], []
 
 
+def is_portal_home(loc: str) -> bool:
+    """Location 是不是「回门户首页」。
+
+    v2.6.0 起门户搬到根路径，失效链接落点随之变成 `/?gone=1`；
+    老的 `/portal` 仍然认，免得 ROOT_PAGE=admin 的部署误报。
+    """
+    return loc.startswith("/?gone=1") or loc.startswith("/portal")
+
+
 def check(name: str, cond: bool, extra="") -> None:
     (PASS if cond else FAIL).append(name)
     mark = "✓" if cond else "✗"
@@ -225,7 +234,7 @@ def main() -> int:
     code, d = admin.req("DELETE", f"/api/projects/{slug}")
     check("删除项目", code == 200, str(d))
     code, loc = admin.probe(f"/v/{slug}")
-    check("删除后预览链接 302 回门户", code == 302 and loc.startswith("/portal"), f"{code} {loc}")
+    check("删除后预览链接 302 回门户", code == 302 and is_portal_home(loc), f"{code} {loc}")
     aid = _agent_id(admin, agent_name)
     if aid:
         code, d = admin.req("DELETE", f"/api/agents/{aid}")

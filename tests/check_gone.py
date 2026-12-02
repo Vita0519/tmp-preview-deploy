@@ -17,7 +17,7 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from smoke_test import FAIL, PASS, Client, check, multipart  # noqa: E402
+from smoke_test import FAIL, PASS, Client, check, is_portal_home, multipart  # noqa: E402
 
 FILES = [("files", "index.html", b"<!doctype html><meta charset=utf-8><h1>alive</h1>")]
 ONLY_HTML = [("files", "report.html", b"<!doctype html><meta charset=utf-8><h1>only</h1>")]
@@ -48,9 +48,9 @@ def main() -> int:
     print("[1] 不存在的 slug")
     code, loc = guest.probe(f"/v/nope-{sfx}")
     check("/v/ 不存在 → 302", code == 302, str(code))
-    check("跳到门户", loc.startswith("/portal"), loc)
+    check("跳到门户", is_portal_home(loc), loc)
     code, loc = guest.probe(f"/download/nope-{sfx}")
-    check("/download/ 不存在 → 302 到门户", code == 302 and loc.startswith("/portal"), f"{code} {loc}")
+    check("/download/ 不存在 → 302 到门户", code == 302 and is_portal_home(loc), f"{code} {loc}")
 
     print("[2] 项目被删掉")
     slug = f"gone-{sfx}"
@@ -60,7 +60,7 @@ def main() -> int:
     check("删除前 /v/ 正常 200", code == 200, str(code))
     admin.req("DELETE", f"/api/projects/{slug}")
     code, loc = guest.probe(f"/v/{slug}")
-    check("删除后 /v/ → 302 到门户", code == 302 and loc.startswith("/portal"), f"{code} {loc}")
+    check("删除后 /v/ → 302 到门户", code == 302 and is_portal_home(loc), f"{code} {loc}")
 
     print("[3] 项目到期")
     slug2 = f"exp-{sfx}"
@@ -69,11 +69,11 @@ def main() -> int:
     code, _ = admin.req("PATCH", f"/api/projects/{slug2}", {"expires_at": 1})
     check("改成已过期", code == 200, str(code))
     code, loc = guest.probe(f"/v/{slug2}")
-    check("过期后 /v/ → 302 到门户", code == 302 and loc.startswith("/portal"), f"{code} {loc}")
+    check("过期后 /v/ → 302 到门户", code == 302 and is_portal_home(loc), f"{code} {loc}")
     code, loc = guest.probe(f"/p/{slug2}/")
     check("过期后 /p/ 页面请求 → 404 失效页", code == 404, str(code))
     code, _loc, text = guest.fetch(f"/p/{slug2}/", "text/html")
-    check("失效页会跳出 iframe", "top" in text and "/portal" in text, text[:120])
+    check("失效页会跳出 iframe", "top" in text and is_portal_home("/?gone=1") and ("gone=1" in text or "/portal" in text), text[:120])
     code, _ = guest.req("GET", f"/p/{slug2}/style.css", raw=True, headers={"Accept": "text/css"})
     check("子资源失效 → 静默 404（不跳转）", code == 404, str(code))
 
@@ -82,7 +82,7 @@ def main() -> int:
     code, d = upload(admin, slug3, f"私有站 {sfx}", extra={"visibility": "private"})
     check("私有项目建成", code == 200, str(code))
     code, loc = guest.probe(f"/v/{slug3}")
-    check("匿名打开私有 → 302 到门户（不泄露存在性）", code == 302 and loc.startswith("/portal"), f"{code} {loc}")
+    check("匿名打开私有 → 302 到门户（不泄露存在性）", code == 302 and is_portal_home(loc), f"{code} {loc}")
     code, _ = admin.probe(f"/v/{slug3}")
     check("作者自己打开私有 → 200", code == 200, str(code))
 
@@ -102,7 +102,7 @@ def main() -> int:
     code, _ = upload(admin, pub_slug, f"对照静态站 {sfx}", extra={"visibility": "portal"})
     check("建一个门户可见的静态项目做对照", code == 200, str(code))
 
-    code, _loc, portal = admin.fetch("/portal", "text/html")
+    code, _loc, portal = admin.fetch("/", "text/html")
     link_slug = d.get("slug", "")
     # 外链也走本地短链：点开时先计数再 302，转发出去才统计得到
     check("门户卡片走本地短链", f'href="/v/{link_slug}"' in portal, "")
@@ -131,7 +131,7 @@ def main() -> int:
     check("/p/ 根路径直接给出该文件", code == 200, str(code))
 
     print("[8] 门户的失效提示")
-    code, _loc, text = admin.fetch("/portal?gone=1", "text/html")
+    code, _loc, text = admin.fetch("/?gone=1", "text/html")
     check("门户里有提示条", "gonebar" in text and "已经失效" in text, "")
     check("提示条默认隐藏，靠 JS 显示", 'id="gonebar" hidden' in text, "")
 
