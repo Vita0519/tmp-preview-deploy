@@ -87,6 +87,12 @@ jobs:
           username: ${{ secrets.ACR_USERNAME }}
           password: ${{ secrets.ACR_PASSWORD }}
 
+      # provenance / sbom 必须关掉。
+      # buildx 默认会给镜像附加 attestation（SLSA 来源证明），manifest list 里会多出
+      # 两个 unknown/unknown 平台条目，config 的 media type 是
+      # application/vnd.oci.empty.v1+json。GHCR 认这个，阿里云 ACR 不认，报
+      #   denied: unknown manifest class for application/vnd.oci.empty.v1+json
+      # 整个 push 直接失败——镜像本身没毛病，只是多带了东西。
       - name: Build and push (amd64 + arm64)
         uses: docker/build-push-action@v6
         with:
@@ -95,6 +101,11 @@ jobs:
           push: true
           platforms: linux/amd64,linux/arm64
           tags: ${{ steps.tags.outputs.tags }}
+          provenance: false
+          sbom: false
+          # 顺带把输出锁成 Docker schema2，别用 OCI media type。
+          # ACR 对 OCI 的兼容度不如 Docker 原生格式，能少一个变量就少一个。
+          oci-mediatypes: false
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
