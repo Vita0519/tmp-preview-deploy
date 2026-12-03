@@ -75,9 +75,18 @@ docker compose up -d
 Open `http://<host>:8080` and sign in with `ADMIN_USERNAME` / `ADMIN_PASSWORD`.
 Upgrade any time with `docker compose pull && docker compose up -d` — data in `./data` is migrated automatically.
 
-**Auto-update (optional)**: `docker compose --profile autoupdate up -d` also starts Watchtower, which checks `:latest` daily at 04:30 and pulls + restarts on a new release. It only touches this app's container (via the `com.centurylinklabs.watchtower.enable` label). The fpk package enables it by default.
+> **Can't pull GHCR from mainland China?** Pull the Aliyun mirror and re-tag it — no compose changes needed.
+> ```bash
+> docker pull crpi-27a0zrsrqt4nsutn.cn-shanghai.personal.cr.aliyuncs.com/vita0519/tmp_preview:latest
+> docker tag  crpi-27a0zrsrqt4nsutn.cn-shanghai.personal.cr.aliyuncs.com/vita0519/tmp_preview:latest \
+>             ghcr.io/vita0519/tmp-preview:latest
+> docker compose up -d
+> ```
+> The fnOS `.fpk` package already pulls from ACR — no extra step there.
 
-> ⚠️ Watchtower mounts `/var/run/docker.sock`, which grants full control over the host's Docker. Only use it on machines you trust; skip `--profile autoupdate` if you don't want it (fpk users can stop `tmp-preview-watchtower` in the NAS Docker manager). The app restarts for a few seconds after each update; the actually running version is shown under Settings → About.
+**Auto-update (optional)**: `docker compose --profile autoupdate up -d` also starts Watchtower, which checks `:latest` daily at 04:30 and pulls + restarts on a new release. It only touches this app's container (via the `com.centurylinklabs.watchtower.enable` label). This is for self-hosted Docker users; **the fnOS fpk no longer ships a watchdog** — upgrades follow the App Center package, and the image tag changes with it.
+
+> ⚠️ Watchtower mounts `/var/run/docker.sock`, which grants full control over the host's Docker. Only use it on machines you trust; skip `--profile autoupdate` if you don't want it. The app restarts for a few seconds after each update; the actually running version is shown under Settings → About.
 
 <details>
 <summary><b>fnOS NAS package (.fpk)</b></summary>

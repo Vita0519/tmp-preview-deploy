@@ -41,7 +41,7 @@
 
 ### 一、Docker Compose（推荐）
 
-预构建镜像：`ghcr.io/vita0519/tmp-preview:2.0.0`
+预构建镜像：`ghcr.io/vita0519/tmp-preview:latest`（国内拉不动见下方说明，飞牛包默认走阿里云 ACR）
 
 ```bash
 git clone https://github.com/Vita0519/tmp-preview-deploy.git
@@ -62,8 +62,8 @@ docker compose logs -f preview  # 没设密码时，日志会打印初始管理�
 
 下载：[**tmp-preview.fpk**](https://github.com/Vita0519/tmp-preview-deploy/releases/latest/download/tmp-preview.fpk)（始终指向最新版，历史版本见 [Releases](https://github.com/Vita0519/tmp-preview-deploy/releases)）
 
-1. 先在 NAS 上确认能拉到镜像：`docker pull ghcr.io/vita0519/tmp-preview:2.0.0`
-   —— 私有仓库的包默认是私有的，需要先在 GitHub Packages 把它设为 Public，或 `docker login ghcr.io`
+1. 镜像由包内 compose 指定，走阿里云 ACR（`crpi-27a0zrsrqt4nsutn.cn-shanghai.personal.cr.aliyuncs.com/vita0519/tmp_preview:<版本>`），
+   国内可直接拉；拉不动时用包内 `docker/build_image.sh` 本地构建同名镜像
 2. 应用中心 → 手动安装 → 选择 fpk
 3. 向导里填管理员用户名 / 密码（留空则首启自动生成，见容器日志）
 4. 启动后访问 `http://<NAS 地址>:519`（519 是特权端口，绑定失败就改 10519）

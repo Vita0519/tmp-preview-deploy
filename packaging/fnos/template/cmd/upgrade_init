@@ -20,4 +20,17 @@ if docker inspect "$OLD" >/dev/null 2>&1; then
     fi
 fi
 
+# 3.4.2 及以前的包自带 watchtower 看门狗，从这一版起改成由应用中心推送 fpk 升级。
+# compose 里删掉的服务，`docker compose up -d` 不会自动清理（要 --remove-orphans），
+# 所以这里主动收掉旧容器，免得升级后白白多一个挂着 docker.sock 的容器在跑。
+
+WT="tmp-preview-fnos-watchtower"
+if docker inspect "$WT" >/dev/null 2>&1; then
+    wd=$(docker inspect -f '{{index .Config.Labels "com.docker.compose.project.working_dir"}}' "$WT" 2>/dev/null)
+    if [ -n "$wd" ] && [ "$wd" = "$MARK" ]; then
+        docker rm -f "$WT" >/dev/null 2>&1
+        echo "[i] 已移除旧的自动更新容器 $WT" >> "${TRIM_TEMP_LOGFILE:-/dev/null}" 2>/dev/null
+    fi
+fi
+
 exit 0

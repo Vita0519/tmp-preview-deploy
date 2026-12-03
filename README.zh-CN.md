@@ -75,9 +75,18 @@ docker compose up -d
 打开 `http://<机器IP>:8080`，用 `.env` 里的 `ADMIN_USERNAME` / `ADMIN_PASSWORD` 登录。
 升级只需 `docker compose pull && docker compose up -d`，`./data` 里的数据启动时自动迁移。
 
-**自动更新（可选）**：`docker compose --profile autoupdate up -d` 会额外启动 Watchtower，每天 04:30 检查 `:latest`，有新版就自动拉取并重启（只管本应用容器，靠标签 `com.centurylinklabs.watchtower.enable` 识别）。fpk 安装包默认已启用。
+> **国内拉不动 GHCR 怎么办**：先把阿里云同一镜像拉下来、打上原 tag，compose 一行都不用改。
+> ```bash
+> docker pull crpi-27a0zrsrqt4nsutn.cn-shanghai.personal.cr.aliyuncs.com/vita0519/tmp_preview:latest
+> docker tag  crpi-27a0zrsrqt4nsutn.cn-shanghai.personal.cr.aliyuncs.com/vita0519/tmp_preview:latest \
+>             ghcr.io/vita0519/tmp-preview:latest
+> docker compose up -d
+> ```
+> 飞牛 fpk 安装包已经默认走 ACR，不需要这一步。
 
-> ⚠️ Watchtower 需要挂载 `/var/run/docker.sock`，等同于拥有宿主机 Docker 的完全控制权。只在自己信任的机器上使用；不想要就别加 `--profile autoupdate`（fpk 用户可在 NAS 的 Docker 管理里停掉 `tmp-preview-watchtower`）。自动更新后应用会重启几秒，实际运行版本以控制台「设置 → 关于」为准。
+**自动更新（可选）**：`docker compose --profile autoupdate up -d` 会额外启动 Watchtower，每天 04:30 检查 `:latest`，有新版就自动拉取并重启（只管本应用容器，靠标签 `com.centurylinklabs.watchtower.enable` 识别）。这是自建 Docker 用户的选项；**飞牛 fpk 不再自带看门狗**——升级跟着应用中心的 fpk 走，镜像 tag 变一次就换一次，不需要额外容器。
+
+> ⚠️ Watchtower 需要挂载 `/var/run/docker.sock`，等同于拥有宿主机 Docker 的完全控制权。只在自己信任的机器上使用；不想要就别加 `--profile autoupdate`。自动更新后应用会重启几秒，实际运行版本以控制台「设置 → 关于」为准。
 
 <details>
 <summary><b>飞牛 fnOS 应用包（.fpk）</b></summary>

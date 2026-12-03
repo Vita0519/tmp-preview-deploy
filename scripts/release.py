@@ -228,6 +228,8 @@ def main() -> int:
         "### 镜像",
         "```bash",
         f"docker pull ghcr.io/vita0519/tmp-preview:{ver}",
+        "# 国内直连 GHCR 不稳，可用阿里云同步源（内容相同）",
+        f"docker pull crpi-27a0zrsrqt4nsutn.cn-shanghai.personal.cr.aliyuncs.com/vita0519/tmp_preview:{ver}",
         "```",
         "固定版本可复现；`latest` 同步指向本版本。",
         "",

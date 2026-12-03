@@ -22,7 +22,8 @@ python scripts/release.py 2.0.1
    两处 `compose`、`.env.example`、CI 默认值、技能包里 `agentctl.py` 的 `VERSION`
    （同步后若有改动没进提交，脚本会直接报错停下，不让 tag 打在残缺的提交上）
 3. `chore(release): v2.0.1` 提交 → 打 annotated tag → 推送 main 与 tag
-4. 等 GitHub Actions 构建 `ghcr.io/vita0519/tmp-preview:2.0.1` 与 `latest`
+4. 等 GitHub Actions 构建 `ghcr.io/vita0519/tmp-preview:2.0.1` 与 `latest`，
+   同时同步到阿里云 ACR（`…/vita0519/tmp_preview:2.0.1`，工作流最后一步会回读 manifest）
 5. 打包 `tmp-preview.fpk`（版本号已同步）
 6. 创建 Release，挂上 `tmp-preview.fpk`、`docker-compose.yml`、`.env.example`
 
@@ -68,7 +69,7 @@ CI 没触发时，可在 Actions 页面手动 `Run workflow`（会读仓库里�
 - [ ] `VERSION`、`frontend/package.json`、`packaging/fnos/template/manifest`、
       `skills/tmp-preview-agent/scripts/agentctl.py` 的 `VERSION` 版本一致
       （`sync_version.py` 负责，别手改；`py .../agentctl.py --version` 应等于本次版本）
-- [ ] CI 绿色，`ghcr.io/vita0519/tmp-preview:X.Y.Z` 可拉取
+- [ ] CI 绿色，`ghcr.io/vita0519/tmp-preview:X.Y.Z` 可拉取，且 `docker buildx imagetools inspect …/tmp_preview:X.Y.Z` 在 ACR 上也查得到
 - [ ] **本机 skill 副本已同步**（`python scripts/sync_skill.py --check` 返回 0；
       `agentctl --version` 与本次版本一致）
 - [ ] fpk 包内 `manifest` 的 `version` 与本次一致，`desc`/`maintainer` 未回退
