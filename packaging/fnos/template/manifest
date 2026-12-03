@@ -11,4 +11,4 @@ distributor_url       = https://github.com/Vita0519
 desktop_uidir         = ui
 desktop_applaunchname = top.allfather.preview.App
 service_port          = 519
-changelog             = 首个版本：预览 / 下载、到期回收、多成员与 API Key、备份恢复
+changelog             = 镜像改走阿里云 ACR，国内安装与升级不再卡在拉取；不再自带后台自动更新容器（升级改为应用中心推送安装包）；忘记管理员密码可在容器内直接重置
