@@ -46,24 +46,29 @@ FNPACK=/path/to/fnpack python packaging/fnos/build.py
 
 ## 安装
 
-镜像由 GitHub Actions 构建并推送到 `ghcr.io/vita0519/tmp-preview:2.0.0`。
+镜像由 GitHub Actions 构建，同时推到 GHCR 与阿里云 ACR；**fpk 里的 compose 默认走 ACR**
+（`crpi-27a0zrsrqt4nsutn.cn-shanghai.personal.cr.aliyuncs.com/vita0519/tmp_preview:<版本>`），
+国内 NAS 直接拉得动。tag 与安装包版本一一对应，拉哪一版由 `manifest` 的 `version` 决定。
 
 **先确认 NAS 能拉到镜像：**
 
 ```bash
-docker pull ghcr.io/vita0519/tmp-preview:2.0.0
+# ACR（默认）
+docker pull crpi-27a0zrsrqt4nsutn.cn-shanghai.personal.cr.aliyuncs.com/vita0519/tmp_preview:<版本>
+# 或 GHCR 备源
+docker pull ghcr.io/vita0519/tmp-preview:<版本>
 ```
 
 - 提示 `denied`：私有仓库的包默认私有，去
   `https://github.com/users/Vita0519/packages/container/tmp-preview/settings`
   改成 Public；或在 NAS 上 `docker login ghcr.io -u Vita0519` 后再拉
-- 提示超时：国内到 ghcr 不稳，用包内源码本地构建（产物同名，compose 直接可用）
+- 提示超时：用包内源码本地构建（产物同名，compose 直接可用）
 
 ```bash
 mkdir -p ~/tmpbuild && cd ~/tmpbuild
 tar -xzf /path/to/tmp-preview.fpk
 tar -xzf app.tgz
-bash docker/build_image.sh
+bash docker/build_image.sh     # 镜像名直接读 docker-compose.yaml，不用手改
 ```
 
 然后：
@@ -72,6 +77,15 @@ bash docker/build_image.sh
 2. 向导里填管理员用户名/密码（密码留空则首启自动生成，到容器日志查看）
 3. 启动后访问 `http://<NAS 地址>:519`
 
+## 升级
+
+应用中心上传新 fpk 即可。compose 里的镜像 tag 随 `VERSION` 变化，`docker compose up -d`
+发现 tag 变了会自动拉新镜像；数据目录保留，表结构迁移在容器启动时执行。
+
+> 3.4.2 及更早的包自带 `tmp-preview-fnos-watchtower` 看门狗（每天 04:30 拉 `:latest`）。
+> 现在升级由应用中心推送 fpk 完成，看门狗已移除；`cmd/upgrade_init` 会在升级时把旧容器清掉，
+> 不必手动删。
+
 ## 运行方式
 
 - 端口：宿主机 `519` → 容器 `8000`（改端口需同时改 `manifest` 的 `service_port`、
@@ -79,8 +93,8 @@ bash docker/build_image.sh
 - `519` 属于特权端口（<1024）：Docker 由 root 运行时正常；若应用中心以普通用户
   启动容器导致绑定失败，把三处端口一起改成 `10519` 即可
 - 数据：`${TRIM_PKGVAR}/data`（SQLite + 项目文件 + zip），卸载不删除
-- 镜像：`tmp-preview:2.0.0`，compose 只引用不构建；包内 `app/docker/src`
-  是完整的构建上下文，便于在本机或 NAS 上 `docker build`
+- 镜像：compose 只引用不构建（ACR 版本号 tag，可用 `.env` 的 `IMAGE_TAG` 覆盖）；
+  包内 `app/docker/src` 是完整的构建上下文，便于在本机或 NAS 上 `docker build`
 
 ## 外网访问
 

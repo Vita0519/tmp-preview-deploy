@@ -13,12 +13,9 @@ if [ -n "${TRIM_PKGVAR}" ]; then
 fi
 
 if command -v docker >/dev/null 2>&1; then
-    IMG="ghcr.io/vita0519/tmp-preview:2.0.0"
-    if docker image inspect "$IMG" >/dev/null 2>&1; then
-        echo "[ok] 镜像 $IMG 已在本地" >> "$LOG" 2>/dev/null
-    else
-        echo "[i] 本地无 $IMG，启动时将从 ghcr 拉取；若拉取失败请用 app.tgz 内 docker/build_image.sh 构建" >> "$LOG" 2>/dev/null
-    fi
+    # 不在这里写死镜像名：以前写过 ghcr:2.0.0，版本一升这条日志就永远在说旧话。
+    # 镜像由 app/docker/docker-compose.yaml 决定，应用中心启动时按需拉取。
+    echo "[i] 镜像按 docker-compose.yaml 拉取；拉不动可用包内 docker/build_image.sh 本地构建" >> "$LOG" 2>/dev/null
 fi
 
 exit 0

@@ -13,6 +13,12 @@ ROOT = Path(__file__).resolve().parents[1]
 CLI = ROOT / 'skills' / 'tmp-preview-agent' / 'scripts' / 'agentctl.py'
 VERSION_LINE = re.compile(r'^VERSION = "\d+\.\d+\.\d+"$', re.M)
 
+# fpk compose 的镜像行有两种写法，都要能改：
+#   image: crpi-xxx.…/vita0519/tmp_preview:${IMAGE_TAG:-3.4.2}
+#   image: crpi-xxx.…/vita0519/tmp_preview:3.4.2
+FPK_IMAGE_VAR = re.compile(r'(image: \S*/tmp_preview:)\$\{IMAGE_TAG:-[\d.]+\}')
+FPK_IMAGE_PIN = re.compile(r'(image: \S*/tmp_preview:)\d[\d.]*(?=[ \t]*$)', re.M)
+
 
 def main() -> int:
     ver = (ROOT / 'VERSION').read_text(encoding='utf-8').strip()
@@ -40,11 +46,20 @@ def main() -> int:
     text = re.sub(r'^version\s*=.*$', f'version               = {ver}', text, flags=re.M)
     mani.write_text(text, encoding='utf-8')
 
-    # fpk compose 的镜像 tag
+    # fpk compose 的镜像 tag：现在指向阿里云 ACR（国内直连 GHCR 拉不动）。
+    # 这里必须数替换次数：以前的正则只匹「:数字」，某次被改成 ${IMAGE_TAG:-latest}
+    # 之后就再没匹配上过，版本号静默不同步，直到有人翻包才发现。
     comp = ROOT / 'packaging' / 'fnos' / 'template' / 'app' / 'docker' / 'docker-compose.yaml'
     ctext = comp.read_text(encoding='utf-8')
-    # 只替换数字版本号；已改成 :latest（watchtower 自动更新）时保持不动
-    ctext = re.sub(r'(image: ghcr\.io/vita0519/tmp-preview:)\d[\d.]*', rf'\g<1>{ver}', ctext)
+    ctext, hits = FPK_IMAGE_VAR.subn(rf'\g<1>${{IMAGE_TAG:-{ver}}}', ctext)
+    if not hits:
+        ctext, hits = FPK_IMAGE_PIN.subn(rf'\g<1>{ver}', ctext)
+    if hits != 1:
+        print(f'{comp.relative_to(ROOT)} 的 image 行没按预期匹配（命中 {hits} 次，应为 1），'
+              f'版本号没同步：检查这一行是不是被改过格式', file=sys.stderr)
+        return 1
+    if 'cr.aliyuncs.com' not in ctext:
+        print('[!] 注意：fpk compose 的镜像不再指向阿里云 ACR，国内装机会拉不动', file=sys.stderr)
     comp.write_text(ctext, encoding='utf-8')
 
     # 根 compose 的镜像 tag：默认值仍是具体版本时才跟着走；
