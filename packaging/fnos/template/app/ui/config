@@ -1,7 +1,7 @@
 {
     ".url": {
         "top.allfather.preview.App": {
-            "title": "临时预览站",
+            "title": "agentDrop",
             "icon": "images/icon_{0}.png",
             "type": "url",
             "protocol": "http",

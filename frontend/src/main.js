@@ -1,5 +1,5 @@
 /*
- * tmp-preview（临时预览站）
+ * agentDrop（原名 tmp-preview / 临时预览站）
  * Copyright (C) 2026 Vita0519<https://github.com/Vita0519/tmp-preview-deploy>
  * AGPL-3.0-only：全文见仓库根目录 LICENSE，署名要求见 NOTICE。保留本声明。
  */

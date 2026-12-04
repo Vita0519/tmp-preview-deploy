@@ -1,8 +1,10 @@
 <div align="center">
 
-<img src="frontend/public/favicon.svg" width="72" alt="tmp-preview logo">
+<img src="frontend/public/favicon.svg" width="72" alt="agentDrop logo">
 
-# tmp-preview · 临时预览站
+# agentDrop · Agent 交付站
+
+<sub>原名「临时预览站」；仓库名与镜像名仍为 <code>tmp-preview</code>，不影响升级。</sub>
 
 **把任意本地目录一键变成带到期时间的预览链接。**
 

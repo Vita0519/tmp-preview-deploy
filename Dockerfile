@@ -20,7 +20,7 @@ ENV PYTHONUNBUFFERED=1 \
 
 # OCI 标注：镜像里也带上许可与出处（AGPL-3.0 要求保留署名，见 NOTICE）
 LABEL org.opencontainers.image.title="tmp-preview" \
-      org.opencontainers.image.description="临时预览站：带到期时间的自托管预览 / 下载服务" \
+      org.opencontainers.image.description="agentDrop（Agent 交付站，原名临时预览站）：带到期时间的自托管预览 / 下载服务" \
       org.opencontainers.image.authors="Vita0519" \
       org.opencontainers.image.url="https://github.com/Vita0519/tmp-preview-deploy" \
       org.opencontainers.image.source="https://github.com/Vita0519/tmp-preview-deploy" \

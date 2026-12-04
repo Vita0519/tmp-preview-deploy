@@ -6,7 +6,7 @@ services:
     # tag 与安装包版本一一对应，升级由应用中心的 fpk 决定 —— 不再挂后台自动拉取的看门狗。
     # 想钉版本或换源：在同级目录放一个 .env 写 IMAGE_TAG=x.y.z，
     # 或直接改这一行，或在 NAS 上用 build_image.sh 构建同名镜像。
-    image: crpi-27a0zrsrqt4nsutn.cn-shanghai.personal.cr.aliyuncs.com/vita0519/tmp_preview:${IMAGE_TAG:-3.4.3}
+    image: crpi-27a0zrsrqt4nsutn.cn-shanghai.personal.cr.aliyuncs.com/vita0519/tmp_preview:${IMAGE_TAG:-3.5.0}
     container_name: tmp-preview-fnos
     restart: unless-stopped
     ports:
@@ -15,7 +15,7 @@ services:
       DATA_DIR: /data
       ADMIN_USERNAME: ${TP_ADMIN_USER:-admin}
       ADMIN_PASSWORD: ${TP_ADMIN_PASSWORD:-}
-      SITE_TITLE: ${TP_SITE_TITLE:-临时预览站}
+      SITE_TITLE: ${TP_SITE_TITLE:-agentDrop}
       PUBLIC_PORTAL: ${TP_PUBLIC_PORTAL:-0}
       COOKIE_SECURE: ${TP_COOKIE_SECURE:-0}
       TZ: Asia/Shanghai

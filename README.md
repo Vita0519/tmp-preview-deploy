@@ -1,8 +1,10 @@
 <div align="center">
 
-<img src="frontend/public/favicon.svg" width="72" alt="tmp-preview logo">
+<img src="frontend/public/favicon.svg" width="72" alt="agentDrop logo">
 
-# tmp-preview
+# agentDrop
+
+<sub>Agent delivery station. Formerly 「临时预览站」(tmp-preview); repo and image names are unchanged.</sub>
 
 **Turn any local folder into a shareable preview link that expires on its own.**
 

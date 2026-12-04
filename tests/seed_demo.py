@@ -36,7 +36,7 @@ mask-image:radial-gradient(70% 60% at 50% 40%,#000 30%,transparent 100%)}
 </style></head><body><div class="grid"></div>
 <div class="wrap"><div class="kicker">Preview Build · 2026</div>
 <h1>把想法，<em>当场</em>给人看。</h1>
-<p>这是一个部署在临时预览站上的示例页面，用于验收与评审；到期后自动回收，不占你的磁盘。</p>
+<p>这是一个部署在 agentDrop 上的示例页面，用于验收与评审；到期后自动回收，不占你的磁盘。</p>
 <a class="btn" href="#">查看详情</a></div></body></html>""",
 }
 

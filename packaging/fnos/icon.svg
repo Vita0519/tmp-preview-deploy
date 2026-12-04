@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
   <!--
-    临时预览站 · 飞牛 fnOS 应用图标（备用矢量稿）
+    agentDrop · 飞牛 fnOS 应用图标（备用矢量稿）
 
     正式图标以同目录的 icon-src.jpg 为准：飞牛只交付 64/256 两档 PNG，
     位图降采样比这里手绘的近似稿更贴近原设计，make_icons.py 会优先用它。

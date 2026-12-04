@@ -3,9 +3,9 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>tmp-preview · 临时预览站 — 自托管预览与下载服务</title>
+<title>agentDrop · Agent 交付站 — 自托管预览与下载服务</title>
 <meta name="description" content="把任意本地目录一键部署成带到期时间的预览链接，自托管、多成员、多 Agent 共用。">
-<meta property="og:title" content="tmp-preview · 临时预览站">
+<meta property="og:title" content="agentDrop · Agent 交付站">
 <meta property="og:description" content="自托管的临时预览 / 下载站：上传即预览，到期自动回收，多成员与 API Key。">
 <meta property="og:type" content="website">
 <link rel="icon" href="assets/img/favicon.svg">
@@ -16,7 +16,7 @@
 <header class="topbar">
   <a class="brand" href="#intro">
     <svg viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="8" fill="#2563eb"/><path fill="#f4f7ff" d="M10.4 8.2H21.6L17.4 15.3H14.6Z"/><path fill="#f4f7ff" d="M14.6 16.7H17.4L21.6 23.8H10.4Z"/></svg>
-    <span>tmp-preview</span>
+    <span>agentDrop</span>
   </a>
   <nav class="topnav">
     <a href="#why" data-i18n="nav.why">为什么</a>
@@ -87,7 +87,7 @@
           </tr>
           <tr>
             <th data-i18n="hero.m2">镜像</th>
-            <td><code>ghcr.io/vita0519/tmp-preview:2.0.1</code></td>
+            <td><code>ghcr.io/vita0519/tmp-preview:latest</code></td>
           </tr>
           <tr>
             <th data-i18n="hero.m3">默认端口</th>
@@ -114,7 +114,7 @@
         过几个月一堆链接还活着。
       </p>
       <p data-i18n="why.p2">
-        tmp-preview 把这件事收成一个动作：上传 → 拿到链接 → 到期自动处置。
+        agentDrop 把这件事收成一个动作：上传 → 拿到链接 → 到期自动处置。
         同时它天生为「多个 Agent 共用一台机器」设计——每个 Agent 一把 API Key，
         只能看到、改自己的项目。
       </p>
@@ -193,7 +193,7 @@ docker compose logs -f preview  <span class="c"># 没设密码时，日志里会
       </p>
       <ol>
         <li data-i18n-html="fnos.s1">下载 <a href="https://github.com/Vita0519/tmp-preview-deploy/releases/latest/download/tmp-preview.fpk">tmp-preview.fpk</a>（最新版）</li>
-        <li data-i18n-html="fnos.s2">确认 NAS 能拉到镜像：<code>docker pull ghcr.io/vita0519/tmp-preview:2.0.1</code>，私有仓库需先把包设为 Public 或 <code>docker login ghcr.io</code></li>
+        <li data-i18n-html="fnos.s2">确认 NAS 能拉到镜像：<code>docker pull ghcr.io/vita0519/tmp-preview:latest</code>，私有仓库需先把包设为 Public 或 <code>docker login ghcr.io</code></li>
         <li data-i18n-html="fnos.s3">应用中心 → 手动安装 → 选择 fpk，向导里填管理员账号</li>
         <li data-i18n-html="fnos.s4">启动后访问 <code>http://&lt;NAS 地址&gt;:519</code></li>
       </ol>
@@ -315,7 +315,7 @@ agentctl rm landing --yes</code></pre>
           站点地址、API Key、上传方式都在里面，粘给任何 Agent 就能接管，不需要额外配置。
         </li>
       </ul>
-      <pre><code>安装 tmp-preview-deploy skill（https://pre.allfather.top/v/agent-guide）作为自己的临时预览站：
+      <pre><code>安装 tmp-preview-deploy skill（https://pre.allfather.top/v/agent-guide）作为自己的 agentDrop 预览站：
 站点 https://&lt;你的站点&gt;，API Key pv_xxx，上传用 POST /api/projects 带 Authorization: Bearer。</code></pre>
       <p data-i18n-html="agent.skill3">
         这句话由你的实例生成：skill 指南是项目方托管的固定地址，<b>站点</b>和 <b>API Key</b>

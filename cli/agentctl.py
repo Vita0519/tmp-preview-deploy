@@ -7,7 +7,7 @@
 """
 
 # ---------------------------------------------------------------------------
-# tmp-preview（临时预览站）
+# agentDrop（Agent 交付站，原名 tmp-preview / 临时预览站）
 # Copyright (C) 2026 Vita0519<https://github.com/Vita0519/tmp-preview-deploy>
 #
 # 本程序以 GNU AGPL-3.0 发布（AGPL-3.0-only），全文见仓库根目录 LICENSE，
