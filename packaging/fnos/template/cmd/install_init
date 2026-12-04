@@ -1,10 +1,28 @@
 #!/bin/bash
-# 安装前：准备数据目录，并检查镜像是否已构建。任何异常都不阻断安装。
+# 安装前：准备数据目录、检查端口占用、给出镜像拉取提示。
+# 原则：任何异常都不阻断安装。
+#
+# 两种日志级别：
+#   log()  —— 只写 /tmp 里的排查日志
+#   say()  —— 额外写 TRIM_TEMP_LOGFILE，应用中心会**弹窗**给用户看
+# 正常流程的说明一律用 log，只有「会让人装完用不了」的异常才用 say，否则每次安装
+# 都弹一堆话，用户反而会点掉不看。
 LOG=/tmp/tmp-preview-install.log
+
+log() { echo "$1" >> "$LOG" 2>/dev/null; }
+
+say() {
+    echo "$1" >> "$LOG" 2>/dev/null
+    if [ -n "${TRIM_TEMP_LOGFILE}" ] && [ -w "${TRIM_TEMP_LOGFILE}" ]; then
+        echo "$1" >> "${TRIM_TEMP_LOGFILE}" 2>/dev/null
+    fi
+}
+
 {
     echo "=== install_init $(date) ==="
     echo "TRIM_PKGVAR=${TRIM_PKGVAR}"
     echo "TRIM_APPDEST=${TRIM_APPDEST}"
+    echo "TP_SERVICE_PORT=${TP_SERVICE_PORT}"
     echo "whoami=$(id -un 2>/dev/null)"
 } >> "$LOG" 2>/dev/null
 
@@ -12,10 +30,46 @@ if [ -n "${TRIM_PKGVAR}" ]; then
     mkdir -p "${TRIM_PKGVAR}/data/projects" "${TRIM_PKGVAR}/data/zips" >> "$LOG" 2>&1
 fi
 
-if command -v docker >/dev/null 2>&1; then
-    # 不在这里写死镜像名：以前写过 ghcr:2.0.0，版本一升这条日志就永远在说旧话。
-    # 镜像由 app/docker/docker-compose.yaml 决定，应用中心启动时按需拉取。
-    echo "[i] 镜像按 docker-compose.yaml 拉取；拉不动可用包内 docker/build_image.sh 本地构建" >> "$LOG" 2>/dev/null
+# ---- 端口 ----
+# manifest 里的 service_port 固定是 519（老用户升级后端口不变），但实际端口由向导的
+# TP_SERVICE_PORT 决定。系统自带的端口检查只认 service_port，用户改成别的端口后它
+# 仍会去查 519、把「519 被占」误报成安装失败，所以 manifest 里关掉了 checkport，
+# 改由这里和 config_callback 自己查。
+PORT="${TP_SERVICE_PORT:-519}"
+
+port_in_use() {
+    _p="$1"
+    case "$_p" in
+        '' | *[!0-9]*) return 1 ;;
+    esac
+    if command -v ss >/dev/null 2>&1; then
+        ss -lnt 2>/dev/null | awk 'NR>1{print $4}' | grep -qE "[:.]${_p}$" && return 0
+        return 1
+    fi
+    if command -v netstat >/dev/null 2>&1; then
+        netstat -lnt 2>/dev/null | awk 'NR>1{print $4}' | grep -qE "[:.]${_p}$" && return 0
+        return 1
+    fi
+    return 1
+}
+
+if [ "$PORT" != "519" ] && port_in_use 519; then
+    log "[i] 系统默认端口 519 已被占用，本应用将使用 ${PORT}。"
 fi
+
+if port_in_use "$PORT"; then
+    say "[!] 端口 ${PORT} 已被占用，装完会启动失败。请返回上一步把「服务端口」改成空闲端口（例如 8519）再继续；已经装好的也可以在「应用设置 → 运行设置」里改。"
+fi
+
+# ---- 镜像 / Docker ----
+if ! command -v docker >/dev/null 2>&1; then
+    say "[!] 没有找到 docker 命令。本应用依赖飞牛的 Docker 服务，请先在「Docker」应用里启用它，否则装完无法运行。"
+elif ! docker info >/dev/null 2>&1; then
+    say "[!] Docker 服务没有响应（未启动，或当前应用用户没有 docker 权限）。应用仍会安装，但要等 Docker 正常后才能运行。"
+fi
+
+log "[i] 首次启动会从阿里云 ACR 拉取镜像（约 200 MB）。长时间停在「启动中」多半是网络问题。"
+log "[i] 拉不动时可用包内 app/docker/build_image.sh 在 NAS 上本地构建同名镜像。"
+log "[i] 改端口：应用中心 → agentDrop → 应用设置 → 运行设置。"
 
 exit 0

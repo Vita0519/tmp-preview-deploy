@@ -11,4 +11,5 @@ distributor_url       = https://github.com/Vita0519
 desktop_uidir         = ui
 desktop_applaunchname = top.allfather.preview.App
 service_port          = 519
+checkport             = false
 changelog             = 改名 agentDrop（Agent 交付站，原名「临时预览站」）：应用中心、桌面图标与页面标题统一换新名，功能与数据均不变

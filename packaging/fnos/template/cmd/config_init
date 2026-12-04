@@ -1,3 +1,30 @@
 #!/bin/bash
-# 生命周期占位：无额外动作，返回成功由应用中心继续
+# 配置变更前：把容器停下来。
+# 端口映射改不了「就地生效」——docker 只能重建容器，先停掉可以避免重建时端口还占着。
+#
+# 这里只写排查日志，不往 TRIM_TEMP_LOGFILE 写：正常停止是流程的一部分，弹窗只会吓人。
+# 真正要告诉用户的结果，统一由 config_callback 说。
+LOG=/tmp/tmp-preview-install.log
+CONTAINER="tmp-preview-fnos"
+
+log() { echo "$1" >> "$LOG" 2>/dev/null; }
+
+if ! command -v docker >/dev/null 2>&1; then
+    log "[!] 找不到 docker 命令，无法重建容器。"
+    exit 0
+fi
+
+if ! docker info >/dev/null 2>&1; then
+    log "[!] 当前应用用户没有 docker 权限，端口修改后需要到应用中心手动重启本应用才能生效。"
+    exit 0
+fi
+
+if docker inspect "$CONTAINER" >/dev/null 2>&1; then
+    if docker stop -t 10 "$CONTAINER" >/dev/null 2>&1; then
+        log "[i] 已停止容器，准备应用新配置。"
+    else
+        log "[i] 停止容器失败，仍会尝试重建。"
+    fi
+fi
+
 exit 0

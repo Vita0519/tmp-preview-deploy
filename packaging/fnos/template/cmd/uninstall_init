@@ -1,3 +1,18 @@
 #!/bin/bash
-# 卸载前：数据目录按 fnOS 规则保留在 @appdata 下，重装可继续用
+# 卸载前：先把容器停掉。
+# 数据是否保留由卸载向导的 wizard_delete_data 决定，处理在 uninstall_callback；
+# 这里只保证文件不被运行中的容器占用。
+LOG=/tmp/tmp-preview-install.log
+CONTAINER="tmp-preview-fnos"
+
+log() { echo "$1" >> "$LOG" 2>/dev/null; }
+
+if ! command -v docker >/dev/null 2>&1 || ! docker info >/dev/null 2>&1; then
+    exit 0
+fi
+
+if docker inspect -f '{{.State.Running}}' "$CONTAINER" 2>/dev/null | grep -q true; then
+    docker stop -t 10 "$CONTAINER" >/dev/null 2>&1 && log "[i] 已停止服务。"
+fi
+
 exit 0

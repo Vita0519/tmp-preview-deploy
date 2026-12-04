@@ -134,6 +134,9 @@ def main() -> int:
         APP / 'manifest', APP / 'config/privilege', APP / 'config/resource',
         APP / 'ICON.PNG', APP / 'ICON_256.PNG', APP / 'app/ui/config',
         APP / 'app/docker/docker-compose.yaml', src / 'Dockerfile',
+        # 向导三件套：少了 install 装的时候没地方填密码和端口，少了 uninstall
+        # 卸载时就没有「数据留不留」的选项 —— 都不会报错，只会静默降级。
+        APP / 'wizard/install', APP / 'wizard/config', APP / 'wizard/uninstall',
     ]
     missing = [str(p.relative_to(APP)) for p in required if not p.exists()]
     if missing:

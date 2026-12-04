@@ -1,35 +1,69 @@
 #!/bin/bash
-# 升级前清掉旧版容器：v2.9.2 之前容器叫 tmp-preview，现在改叫 tmp-preview-fnos。
-# 旧容器如果还在，会一直占着 519 端口，新容器起不来。
+# 升级前：
+#   1) 清掉旧版容器名 tmp-preview（v2.9.2 之前叫这个，会一直占着端口）
+#   2) 清掉 3.4.2 及以前自带的 watchtower 看门狗
+#   3) 预拉新镜像 —— 应用中心重启时才会 recreate，镜像没到位就只能干等或报错
 #
-# 只清理「由本应用目录的 compose 启动的」那一个 —— 用户自己用 docker compose
-# 装的实例（工作目录不同）绝不能碰，那正是这次改名要保护的对象。
-
-OLD="tmp-preview"
+# 只处理「由本应用目录的 compose 启动的」容器：用户自己 docker compose 装的实例
+# （工作目录不同）绝不能碰。
+LOG=/tmp/tmp-preview-install.log
 MARK="${TRIM_APPDEST}/docker"
+COMPOSE_DIR="${TRIM_APPDEST}/docker"
+COMPOSE="${COMPOSE_DIR}/docker-compose.yaml"
+PROJECT="tmp-preview"
+
+log() { echo "$1" >> "$LOG" 2>/dev/null; }
+
+say() {
+    echo "$1" >> "$LOG" 2>/dev/null
+    if [ -n "${TRIM_TEMP_LOGFILE}" ] && [ -w "${TRIM_TEMP_LOGFILE}" ]; then
+        echo "$1" >> "${TRIM_TEMP_LOGFILE}" 2>/dev/null
+    fi
+}
 
 if ! command -v docker >/dev/null 2>&1; then
     exit 0
 fi
 
+if ! docker info >/dev/null 2>&1; then
+    log "[i] 当前应用用户没有 docker 权限，跳过升级前清理。"
+    exit 0
+fi
+
+OLD="tmp-preview"
 if docker inspect "$OLD" >/dev/null 2>&1; then
     wd=$(docker inspect -f '{{index .Config.Labels "com.docker.compose.project.working_dir"}}' "$OLD" 2>/dev/null)
     if [ -n "$wd" ] && [ "$wd" = "$MARK" ]; then
         docker rm -f "$OLD" >/dev/null 2>&1
-        echo "[i] 已清理旧版容器 $OLD（释放 519 端口）" >> "${TRIM_TEMP_LOGFILE:-/dev/null}" 2>/dev/null
+        log "[i] 已清理旧版容器 ${OLD}。"
     fi
 fi
 
-# 3.4.2 及以前的包自带 watchtower 看门狗，从这一版起改成由应用中心推送 fpk 升级。
-# compose 里删掉的服务，`docker compose up -d` 不会自动清理（要 --remove-orphans），
-# 所以这里主动收掉旧容器，免得升级后白白多一个挂着 docker.sock 的容器在跑。
-
+# 3.4.2 及以前的包自带 watchtower 看门狗。compose 里删掉的服务，`up -d` 不会自动清理
+# （要 --remove-orphans），所以主动收掉，免得升级后白多一个挂着 docker.sock 的容器。
 WT="tmp-preview-fnos-watchtower"
 if docker inspect "$WT" >/dev/null 2>&1; then
     wd=$(docker inspect -f '{{index .Config.Labels "com.docker.compose.project.working_dir"}}' "$WT" 2>/dev/null)
     if [ -n "$wd" ] && [ "$wd" = "$MARK" ]; then
         docker rm -f "$WT" >/dev/null 2>&1
-        echo "[i] 已移除旧的自动更新容器 $WT" >> "${TRIM_TEMP_LOGFILE:-/dev/null}" 2>/dev/null
+        log "[i] 已移除旧的自动更新容器 ${WT}。"
+    fi
+fi
+
+# 预拉镜像：拉不动不阻断升级（应用中心启动时会再试），只把话说清楚。
+# timeout 不是所有精简系统都有，有就用，没有就裸跑，别让它把整段逻辑带走。
+if [ -f "$COMPOSE" ]; then
+    if command -v timeout >/dev/null 2>&1; then
+        OUT=$(cd "$COMPOSE_DIR" && timeout 900 docker compose -p "$PROJECT" -f "$COMPOSE" pull 2>&1)
+    else
+        OUT=$(cd "$COMPOSE_DIR" && docker compose -p "$PROJECT" -f "$COMPOSE" pull 2>&1)
+    fi
+    RC=$?
+    echo "$OUT" >> "$LOG" 2>/dev/null
+    if [ $RC -ne 0 ]; then
+        say "[!] 新镜像预拉取失败。升级不会中断，但启动可能变慢或失败；请检查 NAS 网络后到应用中心重试。"
+    else
+        log "[i] 新镜像已就绪。"
     fi
 fi
 

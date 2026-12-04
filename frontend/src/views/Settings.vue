@@ -1491,6 +1491,11 @@ onUnmounted(() => {
                 已有 {{ auto.files?.length || 0 }} 份，共 {{ fmtBytes(auto.total_size || 0) }}，磁盘剩余 {{ fmtBytes(auto.disk_free || 0) }}。
                 <template v-if="auto.last_at">上次成功 {{ relTime(auto.last_at) }}。</template>
                 <b v-if="auto.last_error" style="color: var(--danger)">上次失败：{{ auto.last_error }}</b>
+                <br />
+                <span style="color: var(--warn)">
+                  自动备份和数据库、上传文件在同一个数据目录里：卸载应用时如果选了「删除用户数据」，这些备份会被一并清空。
+                  重要的备份记得下载到本地，或者另存一份到 NAS 的其它目录。
+                </span>
               </span>
             </div>
 
