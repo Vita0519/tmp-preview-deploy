@@ -94,7 +94,7 @@ def clamp_title(text: str) -> str:
     return "".join(out).rstrip(" 　-—_·,，.。:：;；|/\\")
 
 
-VERSION = "3.5.0"
+VERSION = "3.6.0"
 SKIP_DIRS = {
     ".git", "node_modules", ".venv", "__pycache__", ".idea", ".vscode",
     ".next", ".nuxt", ".cache", ".turbo", "coverage",
