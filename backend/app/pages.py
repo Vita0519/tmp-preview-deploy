@@ -139,6 +139,14 @@ background:var(--glass);backdrop-filter:blur(16px) saturate(160%);
 -webkit-backdrop-filter:blur(16px) saturate(160%);
 border-bottom:1px solid rgba(var(--ink-rgb),.09);position:relative;z-index:5}}
 .mark{{width:26px;height:26px;border-radius:25%;flex:0 0 auto}}
+/* 品牌标记就是 GitHub 入口：访客点它去看源码/仓库，预览页没有「首页」可回，
+   所以这里不存在 logo→首页的惯例冲突。
+   热区靠 padding 撑到 34px（26+4×2），再用负 margin 抵消，图标的视觉位置和左边距都不变。 */
+.brandlink{{display:inline-flex;flex:0 0 auto;padding:4px;margin:-4px;border-radius:9px;
+text-decoration:none;transition:background .16s,transform .12s}}
+.brandlink:hover{{background:rgba(var(--ink-rgb),.09)}}
+.brandlink:active{{transform:scale(.94)}}
+.brandlink:focus-visible{{outline:2px solid var(--brand);outline-offset:2px}}
 .ttl{{min-width:0;display:flex;flex-direction:column;gap:1px}}
 .ttl b{{font-size:13.5px;font-weight:650;letter-spacing:-.01em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:46vw}}
 .ttl span{{font-size:11.5px;color:var(--ink-3,#757a7e);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}}
@@ -185,7 +193,8 @@ background:radial-gradient(120% 90% at 50% 0%,var(--bg-2,#10131a) 0%,var(--bg-de
 </style></head>
 <body>
 <div class="bar">
-  {brand_mark(accent, 26)}
+  <a class="brandlink" href="{escape(config.PROJECT_URL, quote=True)}" target="_blank" rel="noopener"
+     title="在 GitHub 上查看 {escape(config.PROJECT_NAME)} 源码" aria-label="在 GitHub 上查看源码（新窗口打开）">{brand_mark(accent, 26)}</a>
   <div class="ttl"><b>{title}</b><span>{owner + ' · ' if owner else ''}{size}{' · ' + str(p['file_count']) + ' 个文件' if p['file_count'] else ''}</span></div>
   <div class="spacer"></div>
   <span class="pill {'dead' if expired else ('perm' if not expires else '')}" id="pill"><span class="dot"></span><span id="cd">{'已到期' if expired else ('永久' if not expires else '—')}</span></span>
@@ -290,6 +299,14 @@ background:var(--warn-soft);border:1px solid var(--warn-line);color:var(--warn);
 header{display:flex;align-items:flex-end;justify-content:space-between;gap:16px;margin-bottom:14px}
 .hgroup{display:flex;align-items:center;gap:12px;min-width:0}
 .hgroup .mark{flex:0 0 auto;border-radius:25%}
+/* 门户的品牌标记也指向 GitHub 仓库：这里没有「logo 回首页」的歧义，门户自己就是首页，
+   而页脚那条 Powered by 在折叠屏/移动端常常看不到，顶部这个入口更容易被发现。
+   热区撑到 38px（30+4×2），负 margin 抵消，图标的视觉位置不变。 */
+.hgroup .brandlink{display:inline-flex;flex:0 0 auto;padding:4px;margin:-4px;border-radius:9px;
+text-decoration:none;transition:background .16s,transform .12s}
+.hgroup .brandlink:hover{background:rgba(var(--ink-rgb),.09)}
+.hgroup .brandlink:active{transform:scale(.94)}
+.hgroup .brandlink:focus-visible{outline:2px solid var(--brand);outline-offset:2px}
 .htext{min-width:0}
 h1{margin:0;font-size:26px;letter-spacing:-.02em}
 .sub{color:var(--ink-3,#7b8189);font-size:12.5px;margin-top:5px}
@@ -1284,7 +1301,7 @@ def portal_page(
 <span>你打开的那个预览链接已经失效（可能已到期或被移除），这里是站点门户。</span>
 </div>
 <div class="dock">
-<header><div class="hgroup">{brand_mark(accent)}<div class="htext"><h1>{escape(site_title)}</h1><div class="sub">{escape(subtitle)}</div></div></div>{login}</header>
+<header><div class="hgroup"><a class="brandlink" href="{escape(config.PROJECT_URL, quote=True)}" target="_blank" rel="noopener" title="在 GitHub 上查看 {escape(config.PROJECT_NAME)} 源码" aria-label="在 GitHub 上查看源码（新窗口打开）">{brand_mark(accent)}</a><div class="htext"><h1>{escape(site_title)}</h1><div class="sub">{escape(subtitle)}</div></div></div>{login}</header>
 {who}
 <div class="tools">
   <div class="seg" data-kind>
