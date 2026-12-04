@@ -1,23 +1,65 @@
 #!/bin/bash
-# 安装后清掉旧版容器：v2.9.2 之前容器叫 tmp-preview，现在改叫 tmp-preview-fnos。
-# 旧容器如果还在，会一直占着 519 端口，新容器起不来。
+# 安装后收尾：
+#   1) 清掉 v2.9.2 之前的旧容器名 tmp-preview（它会一直占着端口）
+#   2) 把桌面入口里的端口占位符换成实际端口（兼容不解析 ${} 的旧系统）
+#   3) 端口写进用户可见日志（只弹一次，不刷屏）
 #
-# 只清理「由本应用目录的 compose 启动的」那一个 —— 用户自己用 docker compose
-# 装的实例（工作目录不同）绝不能碰，那正是这次改名要保护的对象。
-
-OLD="tmp-preview"
+# 只清理「由本应用目录的 compose 启动的」容器 —— 用户自己 docker compose 装的实例
+# （工作目录不同）绝不能碰。
+#
+# 注意：fnOS 是在 install_callback 之前就把容器建好了（它走 Docker API，不走 compose
+# 命令行）。所以这里不要 docker compose up / down，改了也没用，只会和系统抢状态。
+LOG=/tmp/tmp-preview-install.log
 MARK="${TRIM_APPDEST}/docker"
+PORT="${TP_SERVICE_PORT:-519}"
+
+log() { echo "$1" >> "$LOG" 2>/dev/null; }
+
+say() {
+    echo "$1" >> "$LOG" 2>/dev/null
+    if [ -n "${TRIM_TEMP_LOGFILE}" ] && [ -w "${TRIM_TEMP_LOGFILE}" ]; then
+        echo "$1" >> "${TRIM_TEMP_LOGFILE}" 2>/dev/null
+    fi
+}
 
 if ! command -v docker >/dev/null 2>&1; then
     exit 0
 fi
 
-if docker inspect "$OLD" >/dev/null 2>&1; then
-    wd=$(docker inspect -f '{{index .Config.Labels "com.docker.compose.project.working_dir"}}' "$OLD" 2>/dev/null)
-    if [ -n "$wd" ] && [ "$wd" = "$MARK" ]; then
-        docker rm -f "$OLD" >/dev/null 2>&1
-        echo "[i] 已清理旧版容器 $OLD（释放 519 端口）" >> "${TRIM_TEMP_LOGFILE:-/dev/null}" 2>/dev/null
+# docker 命令能不能真正执行（run-as=package，不在 docker 组时全部会 Permission denied）。
+# 以前这些调用全被 2>/dev/null 吞掉，清理失败了也没人知道。
+if ! docker info >/dev/null 2>&1; then
+    log "[i] 当前应用用户执行 docker 无权限，跳过旧容器清理（不影响使用）。"
+else
+    OLD="tmp-preview"
+    if docker inspect "$OLD" >/dev/null 2>&1; then
+        wd=$(docker inspect -f '{{index .Config.Labels "com.docker.compose.project.working_dir"}}' "$OLD" 2>/dev/null)
+        if [ -n "$wd" ] && [ "$wd" = "$MARK" ]; then
+            if docker rm -f "$OLD" >/dev/null 2>&1; then
+                log "[i] 已清理旧版容器 ${OLD}。"
+            else
+                say "[i] 旧版容器 ${OLD} 清理失败，若启动异常请手动 docker rm -f ${OLD}。"
+            fi
+        fi
     fi
 fi
+
+# 桌面入口的端口占位符 → 实际端口。
+# 新版 fnOS 会自己替换 ${TP_SERVICE_PORT}；旧版不认变量，留着就是「点了打不开」，
+# 所以这里再补一次字面值。已经替换过的（文件里没有变量）就跳过，幂等。
+# 用 cat 覆盖而不是 sed -i：sed -i 是「写临时文件再 rename」，在软链接路径上会把
+# 链接换成普通文件，target 里的真文件反而没改到。
+UI="${TRIM_APPDEST}/ui/config"
+if [ -f "$UI" ] && grep -q 'TP_SERVICE_PORT' "$UI" 2>/dev/null; then
+    TMPF="${UI}.p0tmp"
+    if sed "s/\${TP_SERVICE_PORT}/${PORT}/g" "$UI" > "$TMPF" 2>/dev/null && cat "$TMPF" > "$UI" 2>/dev/null; then
+        log "[i] 桌面入口端口已写入：${PORT}"
+    else
+        log "[i] 桌面入口端口回写失败。"
+    fi
+    rm -f "$TMPF" 2>/dev/null
+fi
+
+say "[i] 安装完成，服务端口 ${PORT}。要改端口：应用中心 → 应用设置 → 运行设置。"
 
 exit 0

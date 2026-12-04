@@ -12,15 +12,30 @@ packaging/fnos/
 │   ├── config/privilege      # 运行身份
 │   ├── config/resource       # 声明 docker-project 与数据共享目录
 │   ├── cmd/                  # 生命周期脚本（start/stop/status 等）
-│   ├── wizard/install        # 安装向导（管理员账号、站点标题、门户开关）
+│   ├── wizard/install        # 安装向导（管理员账号、服务端口）
+│   ├── wizard/config         # 应用设置里的「运行设置」（随时改端口）
+│   ├── wizard/uninstall      # 卸载向导（数据 / 镜像留不留）
 │   ├── app/docker/           # compose + 单阶段 Dockerfile
 │   ├── app/ui/               # 桌面入口与图标
 │   ├── ICON.PNG              # 64×64
 │   └── ICON_256.PNG          # 256×256
+├── verify/                   # 模板自检（静态 + 行为）
 ├── make_icons.py             # 从 frontend/public/icon-512.png 生成图标
 ├── build.py                  # 复制模板 + 打包源码 + fnpack build
 └── out/                      # 产物（不入库）
 ```
+
+## 模板自检
+
+改完 `template/` 先跑这两个再打包，都不需要真机：
+
+```bash
+py packaging/fnos/verify/test_template.py    # 静态：wizard JSON、initValue 类型、端口变量贯通、bash -n
+py packaging/fnos/verify/test_lifecycle.py   # 行为：假 docker + 假 ss 跑卸载删数据与改端口重建
+```
+
+`initValue` 必须是**字符串**：写成布尔值会让 fnOS 拒绝解析整个包，用户看到的是
+跟类型毫无关系的 `19000: wizard required field not found`。
 
 ## 构建
 
@@ -74,27 +89,39 @@ bash docker/build_image.sh     # 镜像名直接读 docker-compose.yaml，不用
 然后：
 
 1. 飞牛「应用中心 → 手动安装」，选择 `tmp-preview.fpk`
-2. 向导里填管理员用户名/密码（密码留空则首启自动生成，到容器日志查看）
-3. 启动后访问 `http://<NAS 地址>:519`
+2. 向导里填管理员用户名、密码（至少 8 位）与服务端口（默认 519，被占用就换个空闲的）
+3. 启动后访问 `http://<NAS 地址>:<端口>`
 
 ## 升级
 
-应用中心上传新 fpk 即可。compose 里的镜像 tag 随 `VERSION` 变化，`docker compose up -d`
-发现 tag 变了会自动拉新镜像；数据目录保留，表结构迁移在容器启动时执行。
+应用中心上传新 fpk 即可，不需要先卸载，数据目录保留，表结构迁移在容器启动时执行。
 
-> 3.4.2 及更早的包自带 `tmp-preview-fnos-watchtower` 看门狗（每天 04:30 拉 `:latest`）。
-> 现在升级由应用中心推送 fpk 完成，看门狗已移除；`cmd/upgrade_init` 会在升级时把旧容器清掉，
-> 不必手动删。
+`cmd/upgrade_init` 做三件事：清掉 v2.9.2 之前的旧容器名、清掉 3.4.2 及以前的
+watchtower 看门狗、预拉新镜像（`docker compose pull`，拉不动不阻断）。
+
+> **待真机确认**：fnOS 是否在升级后自动 `recreate` 容器。若发现「升级成功但版本号没变」，
+> `docker inspect tmp-preview-fnos --format '{{.Config.Image}}'` 看 tag 是不是旧的，
+> 是就在应用中心停止再启动一次。
 
 ## 运行方式
 
-- 端口：宿主机 `519` → 容器 `8000`（改端口需同时改 `manifest` 的 `service_port`、
-  `app/ui/config` 的 `port` 与 compose 的端口映射）
-- `519` 属于特权端口（<1024）：Docker 由 root 运行时正常；若应用中心以普通用户
-  启动容器导致绑定失败，把三处端口一起改成 `10519` 即可
-- 数据：`${TRIM_PKGVAR}/data`（SQLite + 项目文件 + zip），卸载不删除
+- 端口：宿主机端口由安装向导 / 「应用设置 → 运行设置」决定（字段 `TP_SERVICE_PORT`），
+  默认 `519` → 容器 `8000`。**manifest 里的 `service_port` 仍是 519**：老用户升级后端口不变。
+- `checkport = false`：系统自带的端口检查只认 `service_port` 这个固定值，用户改成 8519
+  之后它仍会去查 519，把「519 被占用」误报成安装失败。所以关掉它，改由
+  `cmd/install_init`（安装时）与 `cmd/config_callback`（改端口时）自己用 `ss` 检测。
+- 改端口：应用中心 → 应用设置 → 运行设置。保存后 `config_callback` 会停下容器、
+  确认新端口空闲、以 `-p tmp-preview`（必须与应用中心同一个 project）force-recreate，
+  再把 `app/ui/config` 里的占位符换成实际端口。
+- 数据：`${TRIM_PKGVAR}/data`（SQLite + 项目文件 + zip + `backups/` 自动备份）。
+- 卸载：由 `wizard/uninstall` 的 `wizard_delete_data` 决定留不留，**默认保留**。
+  注意自动备份也在这个目录里，选「删除」会连备份一起清空（向导里已写明）。
+  `wizard_delete_image` 决定是否 `docker rmi` 释放镜像。
 - 镜像：compose 只引用不构建（ACR 版本号 tag，可用 `.env` 的 `IMAGE_TAG` 覆盖）；
   包内 `app/docker/src` 是完整的构建上下文，便于在本机或 NAS 上 `docker build`
+- 权限：`config/privilege` 里 `run-as: package` + `join-groups: ["docker"]`。
+  生命周期脚本要用 `docker` 命令，没这个组就全部 Permission denied；脚本里都做了
+  `docker info` 自检，没权限会降级并在日志里说明，不阻断安装。
 
 ## 外网访问
 
@@ -106,6 +133,12 @@ cloudflared tunnel run --protocol http2 --token <TOKEN>
 
 ## 已知限制
 
-- 首次安装需要 NAS 能拉取 Docker Hub 的 `python:3.12-slim` 与 pip 依赖
-- 升级 = 重新打包并安装新 fpk；数据目录保留，迁移在启动时自动执行
+- **从 HTTPS 门户（5667）点桌面图标可能白屏**：`app/ui/config` 用的是
+  `protocol: http` + 固定端口，桌面前端会把访问地址拼成 `https://nas:<端口>/`，
+  TLS 握手失败 + 混合内容拦截。从 HTTP 门户（5666）或直接用 `http://nas:<端口>` 正常。
+  彻底解决要迁到飞牛统一网关（`gatewayPrefix` + unix socket），是独立一版的事。
+- **改端口后桌面图标可能需要刷新**：桌面入口在安装期就写进了注册表，运行期不重读
+  `app/ui/config`。`config_callback` 会把文件里的端口改成实际值，但注册表要等
+  应用重启或重装才同步。数据不会丢。
+- 首次安装需要 NAS 能拉取镜像（ACR 或 GHCR），拉不动可用包内 `build_image.sh` 本地构建
 - 应用内目前是单租户；如需多租户共享一套实例，需要额外做租户改造

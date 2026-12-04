@@ -1,3 +1,69 @@
 #!/bin/bash
-# 生命周期占位：无额外动作，返回成功由应用中心继续
+# 卸载收尾：按卸载向导的两个选项决定「数据」和「镜像」留不留。
+#
+#   wizard_delete_data  = "true"  → 清空应用数据目录（**包含 data/backups 里的自动备份**）
+#   wizard_delete_image = "true"  → 删掉镜像，释放磁盘
+#
+# 两个字段来自 wizard/uninstall，值是字符串 "true"/"false"。
+# 默认（没选 / 字段缺失）一律按「保留」处理 —— 卸载丢数据是不可逆的，宁可留多。
+LOG=/tmp/tmp-preview-install.log
+CONTAINER="tmp-preview-fnos"
+COMPOSE="${TRIM_APPDEST}/docker/docker-compose.yaml"
+
+say() {
+    echo "$1" >> "$LOG" 2>/dev/null
+    if [ -n "${TRIM_TEMP_LOGFILE}" ] && [ -w "${TRIM_TEMP_LOGFILE}" ]; then
+        echo "$1" >> "${TRIM_TEMP_LOGFILE}" 2>/dev/null
+    fi
+}
+
+# ---------- 1. 用户数据 ----------
+if [ "${wizard_delete_data}" = "true" ]; then
+    # 三重保险：变量为空、等于根、或不像应用数据目录，一律不动手。
+    case "${TRIM_PKGVAR}" in
+        '' | '/' | '/var' | '/vol' | '/mnt')
+            say "[!] 数据目录变量异常（TRIM_PKGVAR=${TRIM_PKGVAR}），为安全起见未删除任何数据。"
+            ;;
+        *)
+            if [ -d "${TRIM_PKGVAR}" ]; then
+                BK=0
+                if [ -d "${TRIM_PKGVAR}/data/backups" ]; then
+                    BK=$(find "${TRIM_PKGVAR}/data/backups" -name '*.zip' 2>/dev/null | wc -l | tr -d ' ')
+                fi
+                say "[i] 正在删除用户数据（含 ${BK} 份自动备份）…"
+                rm -rf "${TRIM_PKGVAR:?}"/* 2>/dev/null
+                rm -rf "${TRIM_PKGVAR:?}"/.[!.]* 2>/dev/null
+                if [ -z "$(ls -A "${TRIM_PKGVAR}" 2>/dev/null)" ]; then
+                    say "[i] 用户数据已清空。"
+                else
+                    say "[!] 数据目录未完全清空，可手动删除 ${TRIM_PKGVAR}。"
+                fi
+            fi
+            ;;
+    esac
+else
+    say "[i] 已保留用户数据（${TRIM_PKGVAR}），重新安装后可继续使用。"
+fi
+
+# ---------- 2. 镜像 ----------
+if [ "${wizard_delete_image}" = "true" ]; then
+    if command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then
+        IMAGE=$(sed -n 's/^[[:space:]]*image:[[:space:]]*//p' "$COMPOSE" 2>/dev/null | head -1 | tr -d '\r')
+        # compose 里写的是 ${IMAGE_TAG:-x.y.z}，剥掉变量语法还原成具体镜像名
+        IMAGE=${IMAGE//\$\{IMAGE_TAG:-/}
+        IMAGE=${IMAGE%\}}
+        IMAGE=${IMAGE%\}}
+        if [ -n "$IMAGE" ]; then
+            docker rm -f "$CONTAINER" >/dev/null 2>&1
+            if docker rmi "$IMAGE" >/dev/null 2>&1; then
+                say "[i] 已删除镜像 ${IMAGE}。"
+            else
+                say "[i] 镜像 ${IMAGE} 删除失败（可能仍被其它容器引用），可手动 docker rmi 清理。"
+            fi
+        fi
+    fi
+else
+    say "[i] 已保留 Docker 镜像，下次安装可省去重新拉取。"
+fi
+
 exit 0

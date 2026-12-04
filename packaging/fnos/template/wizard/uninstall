@@ -1,0 +1,31 @@
+[
+  {
+    "stepTitle": "卸载选项",
+    "items": [
+      {
+        "type": "tips",
+        "helpText": "用户数据在应用专属目录里，卸载时默认保留，重新安装后可以继续用。"
+      },
+      {
+        "type": "radio",
+        "field": "wizard_delete_data",
+        "label": "用户数据（数据库、上传的预览文件、自动备份）",
+        "initValue": "false",
+        "options": [
+          { "label": "保留：重新安装后账号、项目与链接都还在", "value": "false" },
+          { "label": "删除：连同 data/backups 里的自动备份一起清空（不可恢复）！！！", "value": "true" }
+        ]
+      },
+      {
+        "type": "radio",
+        "field": "wizard_delete_image",
+        "label": "Docker 镜像",
+        "initValue": "false",
+        "options": [
+          { "label": "保留镜像（重装更快，占用约 200 MB）", "value": "false" },
+          { "label": "删除镜像（释放磁盘空间，下次安装需重新拉取）", "value": "true" }
+        ]
+      }
+    ]
+  }
+]

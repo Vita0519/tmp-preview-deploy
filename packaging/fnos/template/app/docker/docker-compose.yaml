@@ -10,7 +10,9 @@ services:
     container_name: tmp-preview-fnos
     restart: unless-stopped
     ports:
-      - "519:8000"
+      # 宿主机端口由安装向导 / 应用设置里的「服务端口」决定（compose 变量替换）。
+      # 没配过就退回 519，保证老用户升级后端口不变。
+      - "${TP_SERVICE_PORT:-519}:8000"
     environment:
       DATA_DIR: /data
       ADMIN_USERNAME: ${TP_ADMIN_USER:-admin}

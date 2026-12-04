@@ -1,3 +1,116 @@
 #!/bin/bash
-# 生命周期占位：无额外动作，返回成功由应用中心继续
+# 配置变更后：校验新端口 → 停容器 → 等端口释放 → 用新端口重建 → 回写桌面入口。
+#
+# 为什么要自己 up：端口映射是容器的创建参数，docker 不支持「改了端口就地生效」，
+# 只能 force-recreate 一次。
+# project 名必须和应用中心一致（config/resource 里是 tmp-preview），否则 compose 会
+# 当成另一个项目，再建一个同名容器直接冲突。
+LOG=/tmp/tmp-preview-install.log
+CONTAINER="tmp-preview-fnos"
+PROJECT="tmp-preview"
+COMPOSE_DIR="${TRIM_APPDEST}/docker"
+COMPOSE="${COMPOSE_DIR}/docker-compose.yaml"
+# 注意是 ${VAR-default} 不是 ${VAR:-default}：前者只在「变量未设置」时回落，
+# 用户把输入框清空（空串）时会被下面的 case 拦下来报错。
+# 用 :- 的话空串也会悄悄变回 519，用户以为改成了空、其实端口被改回去了。
+PORT="${TP_SERVICE_PORT-519}"
+
+log() { echo "$1" >> "$LOG" 2>/dev/null; }
+
+say() {
+    echo "$1" >> "$LOG" 2>/dev/null
+    if [ -n "${TRIM_TEMP_LOGFILE}" ] && [ -w "${TRIM_TEMP_LOGFILE}" ]; then
+        echo "$1" >> "${TRIM_TEMP_LOGFILE}" 2>/dev/null
+    fi
+}
+
+port_in_use() {
+    _p="$1"
+    case "$_p" in
+        '' | *[!0-9]*) return 1 ;;
+    esac
+    if command -v ss >/dev/null 2>&1; then
+        ss -lnt 2>/dev/null | awk 'NR>1{print $4}' | grep -qE "[:.]${_p}$" && return 0
+        return 1
+    fi
+    if command -v netstat >/dev/null 2>&1; then
+        netstat -lnt 2>/dev/null | awk 'NR>1{print $4}' | grep -qE "[:.]${_p}$" && return 0
+        return 1
+    fi
+    return 1
+}
+
+# 等端口空出来。docker stop 之后内核要过一会儿才真正释放监听。
+wait_port_free() {
+    _i=0
+    while [ "$_i" -lt 6 ]; do
+        port_in_use "$1" || return 0
+        sleep 1
+        _i=$((_i + 1))
+    done
+    return 1
+}
+
+# ---- 1. 端口合法性 ----
+case "$PORT" in
+    '' | *[!0-9]*)
+        say "[!] 端口「${PORT}」不是数字，配置没有生效，请重新填写。"
+        exit 1
+        ;;
+esac
+if [ "$PORT" -lt 1 ] || [ "$PORT" -gt 65535 ]; then
+    say "[!] 端口 ${PORT} 超出 1-65535 范围，配置没有生效，请重新填写。"
+    exit 1
+fi
+
+if ! command -v docker >/dev/null 2>&1; then
+    say "[!] 找不到 docker 命令，端口已保存为 ${PORT}，需要到应用中心手动重启本应用才会生效。"
+    exit 0
+fi
+
+if ! docker info >/dev/null 2>&1; then
+    say "[!] 当前应用用户没有 docker 权限，端口已保存为 ${PORT}，请到应用中心手动重启本应用。"
+    exit 0
+fi
+
+if [ ! -f "$COMPOSE" ]; then
+    say "[!] 找不到 compose 文件 ${COMPOSE}，端口已保存为 ${PORT}，请到应用中心重启本应用。"
+    exit 0
+fi
+
+# ---- 2. 先停掉本应用容器 —— 否则它自己占着端口，下一步会误判成「被别的程序占了」 ----
+if docker inspect -f '{{.State.Running}}' "$CONTAINER" 2>/dev/null | grep -q true; then
+    docker stop -t 10 "$CONTAINER" >/dev/null 2>&1
+    log "[i] 已请求停止容器 ${CONTAINER}。"
+fi
+# 关掉后容器不会自己再起来（restart=unless-stopped 只在异常退出时重启，stop 不算异常）
+
+# ---- 3. 端口占用 ----
+if ! wait_port_free "$PORT"; then
+    say "[!] 端口 ${PORT} 仍被其它程序占用（本应用容器已停）。请换一个端口再保存，例如 8519。"
+    exit 1
+fi
+
+# ---- 4. 用新端口重建 ----
+OUT=$(cd "$COMPOSE_DIR" && docker compose -p "$PROJECT" -f "$COMPOSE" up -d --force-recreate 2>&1)
+RC=$?
+echo "$OUT" >> "$LOG" 2>/dev/null
+if [ $RC -ne 0 ]; then
+    say "[!] 用端口 ${PORT} 重建容器失败，应用当前是停止状态。请换一个端口重试；排错可看 /tmp/tmp-preview-install.log。"
+    exit 1
+fi
+
+# ---- 5. 桌面入口回写（幂等：已经替换过就不会再命中）----
+# 用 cat 覆盖而不是 sed -i：sed -i 是「写临时文件再 rename」，在软链接路径上会把
+# 链接换成普通文件，target 里的真文件反而没改到。
+UI="${TRIM_APPDEST}/ui/config"
+if [ -f "$UI" ] && grep -q 'TP_SERVICE_PORT' "$UI" 2>/dev/null; then
+    TMPF="${UI}.p0tmp"
+    if sed "s/\${TP_SERVICE_PORT}/${PORT}/g" "$UI" > "$TMPF" 2>/dev/null && cat "$TMPF" > "$UI" 2>/dev/null; then
+        log "[i] 桌面入口端口已写入：${PORT}"
+    fi
+    rm -f "$TMPF" 2>/dev/null
+fi
+
+say "[i] 端口已改为 ${PORT}，容器已按新端口重建。若桌面图标仍指向旧端口，把本应用停止再启动一次；还不行就用「手动安装」重装同一个包（数据会保留）。"
 exit 0

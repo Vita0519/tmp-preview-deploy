@@ -12,8 +12,34 @@
       {
         "type": "password",
         "field": "TP_ADMIN_PASSWORD",
-        "label": "管理员密码（留空则首启自动生成，见容器日志）",
-        "initValue": ""
+        "label": "管理员密码（至少 8 位，仅首次安装生效）",
+        "initValue": "",
+        "rules": [
+          { "required": true, "message": "请设置管理员密码" },
+          { "min": 8, "message": "密码至少 8 位" }
+        ]
+      }
+    ]
+  },
+  {
+    "stepTitle": "运行设置",
+    "items": [
+      {
+        "type": "tips",
+        "helpText": "首次启动会从阿里云 ACR 拉取镜像（约 200 MB），网络慢时会停在「启动中」一两分钟，属正常。<br/>若安装时提示端口被占用，请在这一步直接改成空闲端口；装完也能在「应用设置 → 运行设置」随时修改。"
+      },
+      {
+        "type": "text",
+        "field": "TP_SERVICE_PORT",
+        "label": "服务端口",
+        "initValue": "519",
+        "rules": [
+          { "required": true, "message": "请输入端口号" },
+          {
+            "pattern": "^([1-9][0-9]{0,3}|[1-5][0-9]{4}|6[0-4][0-9]{3}|65[0-4][0-9]{2}|655[0-2][0-9]|6553[0-5])$",
+            "message": "请输入 1-65535 之间的端口号"
+          }
+        ]
       }
     ]
   }
