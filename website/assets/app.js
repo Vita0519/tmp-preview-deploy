@@ -156,8 +156,8 @@
 
   const buttons = Array.from(document.querySelectorAll('.lang button'));
   const titles = {
-    zh: 'tmp-preview · 临时预览站 — 自托管预览与下载服务',
-    en: 'tmp-preview — Self-hosted preview & download service',
+    zh: 'agentDrop · Agent 交付站 — 自托管预览与下载服务',
+    en: 'agentDrop — Self-hosted preview & download service',
   };
 
   function apply(lang) {

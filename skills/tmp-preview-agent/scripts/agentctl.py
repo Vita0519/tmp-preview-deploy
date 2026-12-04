@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""agentctl —— 临时预览站的 Agent 侧命令行（单文件，仅标准库）。
+"""agentctl —— agentDrop 的 Agent 侧命令行（单文件，仅标准库）。
 
 写给「AI agent 直接调用」用，不是给人看的说明书：
 
@@ -16,7 +16,7 @@
 """
 
 # ---------------------------------------------------------------------------
-# tmp-preview（临时预览站）
+# agentDrop（Agent 交付站，原名 tmp-preview / 临时预览站）
 # Copyright (C) 2026 Vita0519<https://github.com/Vita0519/tmp-preview-deploy>
 #
 # 本程序以 GNU AGPL-3.0 发布（AGPL-3.0-only），全文见仓库根目录 LICENSE，
@@ -94,7 +94,7 @@ def clamp_title(text: str) -> str:
     return "".join(out).rstrip(" 　-—_·,，.。:：;；|/\\")
 
 
-VERSION = "3.4.3"
+VERSION = "3.5.0"
 SKIP_DIRS = {
     ".git", "node_modules", ".venv", "__pycache__", ".idea", ".vscode",
     ".next", ".nuxt", ".cache", ".turbo", "coverage",
@@ -1225,7 +1225,7 @@ def build_parser():
 
     ap = argparse.ArgumentParser(
         prog="agentctl",
-        description=f"临时预览站 Agent 命令行 v{VERSION}（单文件、仅标准库）",
+        description=f"agentDrop（预览站）Agent 命令行 v{VERSION}（单文件、仅标准库）",
     )
     ap.add_argument("--json", action="store_true", help="输出单行 JSON")
     ap.add_argument("--url", help="站点地址（默认取上次登录的）")

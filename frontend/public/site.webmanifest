@@ -1,6 +1,6 @@
 {
-  "name": "临时预览站",
-  "short_name": "预览站",
+  "name": "agentDrop",
+  "short_name": "agentDrop",
   "description": "把本地目录变成带到期时间的预览链接",
   "start_url": "/",
   "scope": "/",

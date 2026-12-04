@@ -898,7 +898,7 @@ onUnmounted(() => {
           <div class="panel-body form">
             <div class="frow">
               <label>站点标题</label>
-              <input v-model="form.site_title" class="input" placeholder="临时预览站" maxlength="40" />
+              <input v-model="form.site_title" class="input" placeholder="agentDrop" maxlength="40" />
               <span class="hint">控制台侧栏、门户与访客页的浏览器标题</span>
             </div>
 

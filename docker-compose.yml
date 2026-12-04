@@ -16,7 +16,7 @@ services:
     ports:
       - "${PORT:-8080}:8000"
     environment:
-      SITE_TITLE: ${SITE_TITLE:-临时预览站}
+      SITE_TITLE: ${SITE_TITLE:-agentDrop}
       SITE_SUBTITLE: ${SITE_SUBTITLE:-到期自动回收 · 多 Agent 共享}
       AUTHOR_NAME: ${AUTHOR_NAME:-vita}
       AUTHOR_BIO: ${AUTHOR_BIO:-互联网混子}

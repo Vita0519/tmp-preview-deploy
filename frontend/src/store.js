@@ -3,7 +3,7 @@ import { reactive } from 'vue'
 export const store = reactive({
   user: null,
   version: '',
-  siteTitle: '临时预览站',
+  siteTitle: 'agentDrop',
   toasts: [],
   update: null, // 有新版本时放 /api/settings/version 的返回
   confirm: null,
@@ -13,7 +13,7 @@ export const store = reactive({
   tagRules: { max_per_project: 6, max_len: 12, recommend: '推荐' },
   // 署名信息由 /api/meta 下发（AGPL-3.0 §7(b) 要求保留，别在前端另抄一份）
   project: {
-    name: 'tmp-preview',
+    name: 'agentDrop',
     url: 'https://github.com/Vita0519/tmp-preview-deploy',
     author: 'Vita0519',
     license: 'AGPL-3.0-only',
