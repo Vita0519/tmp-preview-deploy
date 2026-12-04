@@ -144,7 +144,7 @@ border-bottom:1px solid rgba(var(--ink-rgb),.09);position:relative;z-index:5}}
 .ttl span{{font-size:11.5px;color:var(--ink-3,#757a7e);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}}
 .spacer{{flex:1 1 auto}}
 .pill{{display:inline-flex;align-items:center;gap:6px;height:28px;padding:0 10px;border-radius:999px;
-font-size:12px;font-weight:600;background:var(--brand-soft);color:var(--brand);border:1px solid var(--brand-line);white-space:nowrap}}
+font-size:12px;font-weight:600;background:var(--brand-soft);color:var(--brand);border:1px solid var(--brand-line);white-space:nowrap;flex:0 0 auto}}
 .pill .dot{{width:6px;height:6px;border-radius:50%;background:var(--brand);animation:pulse 2.4s ease-in-out infinite}}
 @keyframes pulse{{0%,100%{{opacity:1}}50%{{opacity:.35}}}}
 .pill.warn{{background:var(--warn-soft);color:var(--warn);border-color:var(--warn-line)}}
@@ -152,10 +152,11 @@ font-size:12px;font-weight:600;background:var(--brand-soft);color:var(--brand);b
 .pill.dead{{background:var(--danger-soft);color:var(--danger);border-color:var(--danger-line)}}
 .pill.perm{{background:rgba(var(--ink-rgb),.07);color:var(--ink-2,#a1a5aa);border-color:var(--line-2)}}
 .deltag{{display:inline-flex;align-items:center;gap:4px;height:22px;padding:0 7px;border-radius:6px;
-background:var(--warn-soft);border:1px solid var(--warn-line);color:var(--warn);font-size:11px;font-weight:650;white-space:nowrap}}
+background:var(--warn-soft);border:1px solid var(--warn-line);color:var(--warn);font-size:11px;font-weight:650;white-space:nowrap;flex:0 0 auto}}
 .deltag svg{{width:10px;height:10px;flex:0 0 auto;stroke-width:1.9}}
 .btn{{height:28px;display:inline-flex;align-items:center;padding:0 11px;border-radius:7px;font-size:12.5px;
 font-weight:600;border:1px solid rgba(var(--ink-rgb),.14);background:var(--surface,#14171d);color:var(--ink,#e8eaf0);cursor:pointer;
+white-space:nowrap;flex:0 0 auto;
 transition:background .16s,border-color .16s,transform .16s}}
 .btn svg{{display:block;flex:0 0 auto}}
 .btn:hover{{background:var(--surface-2,#1a1e25);border-color:rgba(var(--ink-rgb),.26)}}
