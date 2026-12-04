@@ -589,8 +589,19 @@ select.field { cursor: pointer; padding-right: 26px; appearance: none;
 .seg button:hover { color: var(--ink); }
 .seg button.on { background: var(--surface-3); color: var(--ink); box-shadow: var(--shadow-1), var(--edge); }
 
-.chipbar { display: flex; flex-wrap: wrap; gap: 6px; padding: 0 12px 10px;
-  background: var(--surface); border: 1px solid var(--line); border-top: 0; }
+/* 标签条：单行横向滚动，不换行。
+   以前是 flex-wrap: wrap，加上 JS 里又只取前 10 个，标签一多就「后面几个凭空消失」，
+   看起来像被裁掉了。现在全部渲染、放不下的靠横向滚动，滚动条常显当作「右边还有」的提示。 */
+.chipbar { display: flex; flex-wrap: nowrap; gap: 6px; padding: 4px 12px 8px;
+  background: var(--surface); border: 1px solid var(--line); border-top: 0;
+  overflow-x: auto; overflow-y: hidden;
+  overscroll-behavior-x: contain;
+  scrollbar-width: thin; scrollbar-color: var(--line-2) transparent; }
+.chipbar > * { flex: 0 0 auto; }
+.chipbar::-webkit-scrollbar { height: 6px; }
+.chipbar::-webkit-scrollbar-thumb { background: var(--line-2); border-radius: 99px; }
+.chipbar::-webkit-scrollbar-thumb:hover { background: var(--ink-4); }
+.chipbar::-webkit-scrollbar-track { background: transparent; }
 /* 清除筛选：一个小圆圈叉，钉在标签前面，不再单独占一行。
    用主色描边 + 淡底，跟旁边灰扑扑的标签区分开 —— 不然一眼找不到。
    选择器要写成 .chip.chipclear：单独一个类会被后面的 .chip 覆盖掉 */
