@@ -76,7 +76,9 @@ const totalPages = computed(() => Math.max(1, Math.ceil(data.total / size.value)
 const maxTagCount = computed(() =>
   Math.max(...(data.facets.tags || []).map((t) => t.count), 1)
 )
-const tagsForBar = computed(() => (data.facets.tags || []).slice(0, 10))
+// 标签条显示全部标签，多了靠横向滚动看。以前这里写死 slice(0, 10)，第 11 个以后的标签
+// 直接消失、也没有任何提示，用户会以为「只有这几个标签」。
+const tagsForBar = computed(() => data.facets.tags || [])
 
 // 窄屏侧栏收起后，分组（含「未归类」）只能靠工具栏这个下拉筛
 const multiOwner = computed(() => (colTree.value.owners || []).length > 1)
@@ -598,8 +600,8 @@ onBeforeUnmount(() => {
       <button
         v-if="hasFilters"
         class="chip chipclear"
-        title="清除筛选"
-        aria-label="清除筛选条件"
+        :title="filters.tags.length ? `清除筛选（已选 ${filters.tags.length} 个标签）` : '清除筛选'"
+        aria-label="清除筛选"
         @click="resetFilters"
       >
         <Icon name="xcircle" :size="14" />
@@ -615,9 +617,6 @@ onBeforeUnmount(() => {
       </button>
       <span v-if="!tagsForBar.length" class="dim" style="font-size: 11.5px; padding: 3px 0">
         还没有标签 · 上传时或打开项目详情可添加
-      </span>
-      <span v-if="filters.tags.length" class="dim" style="font-size: 11.5px; padding: 3px 0; margin-left: auto">
-        已选 {{ filters.tags.length }} 个标签
       </span>
     </div>
     </div>
