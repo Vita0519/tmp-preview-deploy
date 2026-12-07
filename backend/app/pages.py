@@ -87,7 +87,7 @@ def icon_head(slug: str | None = None, accent: str | None = None) -> str:
 
 
 def analytics_snippet() -> str:
-    """Umami 埋点片段；没配齐就返回空串（默认状态）。
+    """Umami 埋点片段；开关没开、或字段没配齐，都返回空串（默认状态）。
 
     注入方式是「load 之后动态插一个 async script」，不是官方的静态 `<script defer>`：
     实测埋点脚本人为延迟 300 ms 时，静态 defer 会把 DOMContentLoaded 推迟 317 ms，
@@ -98,7 +98,8 @@ def analytics_snippet() -> str:
     访客不该看到任何异常，也不该因此拖慢页面。
     """
     cfg = analytics.payload()
-    if not cfg["enabled"]:
+    # active = 开关开着 且 两个字段都非空；只看 enabled 会在字段没填齐时注入半截脚本
+    if not cfg["active"]:
         return ""
     # json.dumps 处理引号与反斜杠；再把 < 转成 \u003c，杜绝任何形式的 </script>
     # 提前闭合标签（check() 已经拒了尖括号，这里是第二道）

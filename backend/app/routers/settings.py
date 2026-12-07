@@ -69,7 +69,7 @@ def read_settings(user: dict = Depends(admin_user)):
         "portal_cols": portal_cols(),
         "theme": _theme_payload(s),
         "site_icon": _icon_payload(),
-        # 埋点：默认关闭。前端只看 enabled 决定有没有配齐
+        # 埋点：默认关闭。enabled = 开关，active = 真会注入（开关开 + 字段齐）
         "umami": analytics.payload(s),
         "tags": _tags_payload(),
         "author": author.load(),
@@ -148,12 +148,12 @@ async def update_settings(payload: dict, user: dict = Depends(admin_user)):
                 f"备案信息：ICP {saved['icp_no'] or '未填'} / 公安 {saved['psb_no'] or '未填'}",
             )
 
-    # Umami 埋点（默认关闭）。两个字段一起校验：只填一个不报错，但 enabled 会是 false，
-    # 前端据此提示「还差一项，不会生效」。
+    # Umami 埋点（默认关闭）。字段单独校验：只填一个不报错，但 active 会是 false，
+    # 前端据此提示「还差一项，不会生效」。开关状态与字段值一起存，关掉不清空。
     if isinstance(payload.get("umami"), dict):
         u = payload["umami"]
         try:
-            analytics.save(u.get("script", ""), u.get("website_id", ""))
+            analytics.save(u.get("enabled"), u.get("script", ""), u.get("website_id", ""))
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
 
