@@ -66,6 +66,19 @@ let refreshTimer = null
 let tickTimer = null
 
 const isAdmin = computed(() => store.user?.role === 'admin')
+
+// 成员下拉里的显示名截断（中间省略）：原生 select 的宽度按最长选项算，
+// 一个三四十字的显示名就能把整行工具栏撑开，「N / 页」被顶到下一行。
+// 截断只是选项文字，筛选用的还是 username；完整名字挂在 title 上。
+function clipName(name, head = 6, tail = 3) {
+  const s = String(name || '')
+  const limit = head + tail + 1
+  return s.length > limit ? `${s.slice(0, head)}…${s.slice(-tail)}` : s
+}
+const agentPickTitle = computed(() => {
+  const cur = (data.facets.agents || []).find((a) => a.username === filters.agent)
+  return cur ? `只看 ${cur.display_name} 的项目` : '按成员筛选'
+})
 // 批量条的「推荐」按钮文案跟着选中集合走：全推荐过 = 取消，否则 = 补齐。
 // 只给一个按钮，是因为这条浮条是 fixed + nowrap，再加一个就会顶出屏幕。
 const selectedItems = computed(() => data.items.filter((i) => selected.value.includes(i.slug)))
@@ -523,10 +536,18 @@ onBeforeUnmount(() => {
         <Icon name="layers" :size="16" />
       </button>
 
-      <select v-if="isAdmin" v-model="filters.agent" class="field" style="min-width: 116px">
+      <!-- 原生 select 的宽度按「最长选项」算，成员显示名一长就能把整行工具栏撑开、
+           把「N / 页」挤到下一行。所以选项文字截断 + 控件限宽，双保险 -->
+      <select
+        v-if="isAdmin"
+        v-model="filters.agent"
+        class="field agentpick"
+        style="min-width: 116px"
+        :title="agentPickTitle"
+      >
         <option value="">全部成员</option>
-        <option v-for="a in data.facets.agents" :key="a.username" :value="a.username">
-          {{ a.display_name }} ({{ a.count }})
+        <option v-for="a in data.facets.agents" :key="a.username" :value="a.username" :title="a.display_name">
+          {{ clipName(a.display_name) }} ({{ a.count }})
         </option>
       </select>
 
