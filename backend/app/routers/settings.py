@@ -2,7 +2,7 @@
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
 from fastapi.responses import FileResponse
 
-from .. import author, beian, branding, config, defaults, tagspec, theme, version
+from .. import analytics, author, beian, branding, config, defaults, tagspec, theme, version
 from ..db import (
     all_settings,
     db,
@@ -69,6 +69,8 @@ def read_settings(user: dict = Depends(admin_user)):
         "portal_cols": portal_cols(),
         "theme": _theme_payload(s),
         "site_icon": _icon_payload(),
+        # 埋点：默认关闭。前端只看 enabled 决定有没有配齐
+        "umami": analytics.payload(s),
         "tags": _tags_payload(),
         "author": author.load(),
         "beian": beian.json_for_api(),
@@ -146,6 +148,15 @@ async def update_settings(payload: dict, user: dict = Depends(admin_user)):
                 f"备案信息：ICP {saved['icp_no'] or '未填'} / 公安 {saved['psb_no'] or '未填'}",
             )
 
+    # Umami 埋点（默认关闭）。两个字段一起校验：只填一个不报错，但 enabled 会是 false，
+    # 前端据此提示「还差一项，不会生效」。
+    if isinstance(payload.get("umami"), dict):
+        u = payload["umami"]
+        try:
+            analytics.save(u.get("script", ""), u.get("website_id", ""))
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+
     return {
         "ok": True,
         "site_title": get_setting("site_title") or config.SITE_TITLE,
@@ -157,6 +168,7 @@ async def update_settings(payload: dict, user: dict = Depends(admin_user)):
         "portal_cols": portal_cols(),
         "theme": _theme_payload(),
         "site_icon": _icon_payload(),
+        "umami": analytics.payload(),
         "tags": _tags_payload(),
         "author": author.load(),
         "beian": beian.json_for_api(),
