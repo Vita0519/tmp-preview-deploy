@@ -576,23 +576,25 @@ onBeforeUnmount(() => {
         <option value="all">全部状态</option>
       </select>
 
-      <div class="grow" style="flex: 1" />
-
-      <select v-model="filters.sort" class="field" style="min-width: 116px">
-        <option value="updated_at">按更新时间</option>
-        <option value="created_at">按创建时间</option>
-        <option value="views">按访问次数</option>
-        <option value="expires_at">按到期时间</option>
-        <option value="size_bytes">按体积</option>
-      </select>
-      <button class="btn icon" :title="filters.order === 'desc' ? '降序' : '升序'" @click="filters.order = filters.order === 'desc' ? 'asc' : 'desc'">
-        {{ filters.order === 'desc' ? '↓' : '↑' }}<span class="ordlbl">{{ filters.order === 'desc' ? '降序' : '升序' }}</span>
-      </button>
-      <select v-model.number="size" class="field" style="min-width: 86px">
-        <option :value="20">20 / 页</option>
-        <option :value="50">50 / 页</option>
-        <option :value="100">100 / 页</option>
-      </select>
+      <!-- 排序 + 每页条数打包成一组：宽度不够时整组换行、右对齐，
+           不会只把最后一个下拉甩到下一行、独自歪在左边 -->
+      <div class="tbend">
+        <select v-model="filters.sort" class="field" style="min-width: 116px">
+          <option value="updated_at">按更新时间</option>
+          <option value="created_at">按创建时间</option>
+          <option value="views">按访问次数</option>
+          <option value="expires_at">按到期时间</option>
+          <option value="size_bytes">按体积</option>
+        </select>
+        <button class="btn icon" :title="filters.order === 'desc' ? '降序' : '升序'" @click="filters.order = filters.order === 'desc' ? 'asc' : 'desc'">
+          {{ filters.order === 'desc' ? '↓' : '↑' }}<span class="ordlbl">{{ filters.order === 'desc' ? '降序' : '升序' }}</span>
+        </button>
+        <select v-model.number="size" class="field" style="min-width: 86px">
+          <option :value="20">20 / 页</option>
+          <option :value="50">50 / 页</option>
+          <option :value="100">100 / 页</option>
+        </select>
+      </div>
     </div>
 
     <div class="chipbar">

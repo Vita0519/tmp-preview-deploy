@@ -538,6 +538,10 @@ p { margin: 0; }
   border-bottom: 0;
   border-radius: var(--radius) var(--radius) 0 0;
 }
+/* 排序 / 方向 / 每页条数是一组：整组靠右，放不下时整组换行。
+   以前它们是三个平级 flex 项，宽度不够只把最后一个「N / 页」甩到下一行，
+   一个下拉孤零零贴着左边缘，看着像排版坏了 */
+.toolbar .tbend { display: flex; align-items: center; gap: 8px; margin-left: auto; }
 
 /* 筛选区吸顶：往下翻项目时条件一直看得到，省得每次滚回顶部。
    toolbar / chipbar 自带 surface 底色，滚动内容会被挡住，这里只补一条分隔感 */
@@ -1116,6 +1120,10 @@ tr:hover .rowactions, tr:focus-within .rowactions { opacity: 1; }
   }
   /* 下拉的 min-width 写在行内（宽屏用），这里必须压掉，否则栅格撑破 */
   .toolbar > * { width: 100%; min-width: 0 !important; }
+  /* 宽屏的「排序 / 方向 / 每页」整组，到手机上拆成三个独立栅格项，
+     不然三个控件会挤在一个格子里 */
+  .toolbar .tbend { display: contents; }
+  .toolbar .tbend > * { width: 100%; min-width: 0 !important; }
   /* 搜索框独占一行，跟顶栏那个搜索一样处理 */
   .toolbar > .search { grid-column: 1 / -1; max-width: none; }
   .toolbar .seg {
