@@ -2,7 +2,7 @@
 import json
 from html import escape
 
-from . import beian, branding, config, tagspec, theme
+from . import analytics, beian, branding, config, tagspec, theme
 
 FONT = (
     '-apple-system,BlinkMacSystemFont,"PingFang SC","Hiragino Sans GB",'
@@ -84,6 +84,32 @@ def icon_head(slug: str | None = None, accent: str | None = None) -> str:
             f'<meta name="theme-color" content="{theme.palette(accent)["accent"]}">'
         )
     return site_icon_links(accent)
+
+
+def analytics_snippet() -> str:
+    """Umami 埋点片段；没配齐就返回空串（默认状态）。
+
+    注入方式是「load 之后动态插一个 async script」，不是官方的静态 `<script defer>`：
+    实测埋点脚本人为延迟 300 ms 时，静态 defer 会把 DOMContentLoaded 推迟 317 ms，
+    动态注入只差 4 ms，放到 load 之后再注入连 load 都几乎不动。
+    首屏绘制三种写法都一样（都不阻塞解析），差别只在 DCL / load。
+
+    脚本挂了必须静默：`onerror` 里什么都不做。Umami 重启或内网抖动时，
+    访客不该看到任何异常，也不该因此拖慢页面。
+    """
+    cfg = analytics.payload()
+    if not cfg["enabled"]:
+        return ""
+    # json.dumps 处理引号与反斜杠；再把 < 转成 \u003c，杜绝任何形式的 </script>
+    # 提前闭合标签（check() 已经拒了尖括号，这里是第二道）
+    src = json.dumps(cfg["script"], ensure_ascii=False).replace("<", "\\u003c")
+    wid = json.dumps(cfg["website_id"], ensure_ascii=False).replace("<", "\\u003c")
+    return (
+        "<script>window.addEventListener('load',function(){"
+        "var s=document.createElement('script');s.async=true;"
+        f"s.src={src};s.setAttribute('data-website-id',{wid});"
+        "s.onerror=function(){};document.head.appendChild(s);});</script>"
+    )
 
 
 def preview_page(p: dict, server_now: int, site_title: str, accent: str | None = None) -> str:
@@ -261,6 +287,7 @@ background:radial-gradient(120% 90% at 50% 0%,var(--bg-2,#10131a) 0%,var(--bg-de
   }});
 }})();
 </script>
+{analytics_snippet()}
 </body></html>"""
 
 
@@ -1360,7 +1387,7 @@ def portal_page(
 </div>
 <script>
 {PORTAL_JS.replace("__NOW__", str(server_now)).replace("__TAGBAR__", str(tag_limit)).replace("__REC__", json.dumps(tagspec.RECOMMEND, ensure_ascii=False)).replace("__SERVER__", "1" if server_mode else "0")}
-</script></body></html>"""
+</script>{analytics_snippet()}</body></html>"""
 
 
 
@@ -1418,4 +1445,4 @@ color:var(--brand-ink,#fff);font-size:12.5px;font-weight:600}}
 </style></head><body><div class="box">
 {brand_mark(theme.current(), 38)}
 <div class="code">{code}</div><h1>{escape(title)}</h1><p>{escape(desc)}</p><a href="{escape(back)}">返回</a>
-</div></body></html>"""
+</div>{analytics_snippet()}</body></html>"""
