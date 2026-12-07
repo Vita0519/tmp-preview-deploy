@@ -538,6 +538,11 @@ p { margin: 0; }
   border-bottom: 0;
   border-radius: var(--radius) var(--radius) 0 0;
 }
+/* 带动态文字的下拉（成员 / 分组）必须限宽：原生 select 的宽度是按最长选项算的，
+   选项里塞一个三四十字的显示名，控件就能宽到把同一行的「N / 页」顶到下一行。
+   选项文字在组件里已经截断，这里是第二道 —— 防止将来别处又塞进长文本。 */
+.toolbar .agentpick { max-width: 150px; text-overflow: ellipsis; }
+.toolbar .colfallback { max-width: 180px; text-overflow: ellipsis; }
 
 /* 筛选区吸顶：往下翻项目时条件一直看得到，省得每次滚回顶部。
    toolbar / chipbar 自带 surface 底色，滚动内容会被挡住，这里只补一条分隔感 */
@@ -1116,6 +1121,8 @@ tr:hover .rowactions, tr:focus-within .rowactions { opacity: 1; }
   }
   /* 下拉的 min-width 写在行内（宽屏用），这里必须压掉，否则栅格撑破 */
   .toolbar > * { width: 100%; min-width: 0 !important; }
+  /* 宽屏给动态下拉加的限宽，手机上要放开——栅格项本来就只占半屏 */
+  .toolbar .agentpick, .toolbar .colfallback { max-width: none; }
   /* 搜索框独占一行，跟顶栏那个搜索一样处理 */
   .toolbar > .search { grid-column: 1 / -1; max-width: none; }
   .toolbar .seg {
