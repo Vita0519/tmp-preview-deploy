@@ -191,7 +191,7 @@ Chrome、Edge、Firefox、Safari 导出的书签都是同一种 Netscape HTML，
 | 方法 | 路径 | 权限 | 说明 |
 |---|---|---|---|
 | GET | `/api/settings` | 🛡 | 站点配置 + `ttl_defaults` + `theme` + `site_icon` + `author` + `author_types` + `beian` + 运行信息 + 最近操作 |
-| PATCH | `/api/settings` | 🛡 | `{site_title, ttl_defaults:{portal,link,private}, default_expire_action, public_portal, theme_plugin, theme_accent, tag_max_per_project, tag_bar_limit, author, beian}`；切 `theme_plugin` 时主色跟随该主题默认值（除非同请求带 `theme_accent`） |
+| PATCH | `/api/settings` | 🛡 | `{site_title, ttl_defaults:{portal,link,private}, default_expire_action, public_portal, portal_max, portal_cols, theme_plugin, theme_accent, tag_max_per_project, tag_bar_limit, author, beian, umami}`；切 `theme_plugin` 时主色跟随该主题默认值（除非同请求带 `theme_accent`） |
 | POST | `/api/settings/icon` | 🛡 | `multipart/form-data` 上传站点图标，字段名 `file`；同时间只留一份 |
 | DELETE | `/api/settings/icon` | 🛡 | 删除自定义图标，回到内置沙漏图标 |
 | POST | `/api/settings/beian/parse` | 🛡 | `{text}`：粘贴备案页「复制 HTML 代码」那段，返回 `{icp_no, psb_no, psb_code}`；认不出 → 422 |
@@ -214,6 +214,32 @@ Chrome、Edge、Firefox、Safari 导出的书签都是同一种 Netscape HTML，
 - `links` 只放行 `http(s)://`、`/` 开头相对路径、`mailto:`，最多 5 条；
 - 两个号都没填 → 门户不渲染这一行（连空容器都不留）；
 - 恢复旧备份会把这条设置一起退回那次备份时的状态（整库覆盖的既有语义）。
+
+### 访问统计（Umami 埋点）
+
+可选，默认关闭。设置页「站点」面板末尾三行：开关 / 脚本地址 / Website ID。
+
+```json
+{"enabled": true, "active": true,
+ "script": "https://umami.example.com/script.js",
+ "website_id": "3f1b9c2e-8a44-4d17-9c55-2b6a1e0f7d33", "max_len": 500}
+```
+
+- `enabled` 是开关，`active` 才是「真的会注入」：开关开着但字段没填齐 → `active=false`；
+- 关掉开关**不清空**两个字段，下次打开不用重填；
+- PATCH 里不带 `enabled` 键时按旧语义处理（两个字段都填齐即视为开启），早先的前端不会突然失效；
+- `script` 只收完整 `http(s)://` 地址或以 `/` 开头的站内路径（反向代理场景），
+  **`//host/x.js` 这种协议相对写法一律拒绝**——看着像站内路径、实际会打外站；长度 ≤ `max_len`；
+- `website_id` 只接受字母、数字、连字符，8–64 位；
+- 不做「贴任意 script」：那等于在设置页开一个存储型 XSS 口子。注入时地址与 ID 都走 `json.dumps`，
+  再把 `<` 转成 `\u003c`（`check()` 的白名单是第一道，这是第二道）；
+- 注入点是**门户 / 预览页外壳 / 错误页**的 `</body>` 之前，方式是「`load` 之后动态插一个 async script」
+  （实测静态 `defer` 会把 DOMContentLoaded 推迟一整个脚本加载时长，动态注入只差几毫秒）；
+  **跳转页不注入**（0 秒 `location.replace`，来不及上报）；
+- 用户上传的 HTML 原样输出，**不被改写**：统计到的是外壳的 PV / UV / 来源 / 设备，
+  项目内部 iframe 里的翻页与停留时长统计不到；
+- 脚本加载失败静默（`onerror` 空实现），Umami 挂了不影响访客；
+- 存在 `settings` 表（key = `umami_enabled` / `umami_script` / `umami_id`），**没有新表**，备份包结构不变。
 
 ### 主题插件与商店（仅管理员）
 

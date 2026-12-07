@@ -396,6 +396,25 @@ const form = reactive({
   tag_bar: 12,
   portal_max: 500,
   portal_cols: 0,
+  // 埋点：开关 + 两个字段。关掉开关不清空字段，下次打开不用重填
+  umami: { enabled: false, script: '', website_id: '' },
+})
+
+/** 埋点的三态提示：只有「开关开着 + 两个字段都填了」才真的注入 */
+const umamiState = computed(() => {
+  const u = form.umami
+  const hasScript = !!u.script.trim()
+  const hasId = !!u.website_id.trim()
+  if (!u.enabled) {
+    return {
+      tone: 'off',
+      text: hasScript || hasId ? '已关闭，字段留着' : '未配置',
+    }
+  }
+  if (!hasScript || !hasId) {
+    return { tone: 'warn', text: `还差${hasScript ? ' Website ID' : ' Umami 地址'}，暂不注入` }
+  }
+  return { tone: 'on', text: '已开启，预览页与门户都会注入' }
 })
 
 const authorTypes = ref([
@@ -480,6 +499,12 @@ async function load() {
     form.public_portal = d.public_portal
     form.portal_max = d.portal_max ?? 500
     form.portal_cols = d.portal_cols ?? 0
+    const u = d.umami || {}
+    form.umami = {
+      enabled: !!u.enabled,
+      script: u.script || '',
+      website_id: u.website_id || '',
+    }
     if (d.site_icon) siteIcon.value = d.site_icon
     form.tag_max = d.tags?.max_per_project ?? 6
     form.tag_bar = d.tags?.bar_limit ?? 0
@@ -606,6 +631,12 @@ async function save() {
       public_portal: form.public_portal,
       portal_max: Number(form.portal_max) || 500,
       portal_cols: Number(form.portal_cols) || 0,
+      // 埋点跟其他设置一起提交：val 不合法后端会 422，整批都不落库
+      umami: {
+        enabled: form.umami.enabled,
+        script: form.umami.script,
+        website_id: form.umami.website_id,
+      },
       // 主题插件定整套画布令牌，主色可以在此基础上手改（custom）
       theme_plugin: pluginKey.value,
       theme_accent: accent.value,
@@ -844,6 +875,7 @@ const state = computed(() =>
     pp: form.public_portal,
     pm: form.portal_max,
     pc: form.portal_cols,
+    um: form.umami,
     ac: accent.value,
     tp: pluginKey.value,
     au: form.author,
@@ -980,6 +1012,46 @@ onUnmounted(() => {
                 按创建时间取最新的 N 个，超出的不在门户和 RSS 里显示，但直链照常可用。
                 门户整页渲染，每个项目约 1–2 KB，数值越大首页越重（范围 50–5000，默认 500）
               </span>
+            </div>
+
+            <div class="frow">
+              <label>访问统计</label>
+              <div class="inlinerow">
+                <label class="check">
+                  <input v-model="form.umami.enabled" type="checkbox" />
+                  注入 Umami 埋点
+                </label>
+                <span class="ustate" :class="umamiState.tone">
+                  <i class="udot" />{{ umamiState.text }}
+                </span>
+              </div>
+              <span class="hint">
+                插件脚本先不加载，等页面 load 之后再异步插入——不参与首屏渲染，也不改你上传的任何 HTML。
+                统计到的是门户与预览页外壳的访问量（PV / UV / 来源 / 设备），
+                项目内部 iframe 里的翻页和停留时长统计不到
+              </span>
+            </div>
+            <div class="frow">
+              <label>Umami 地址</label>
+              <input
+                v-model="form.umami.script"
+                class="input"
+                placeholder="https://umami.example.com/script.js"
+                maxlength="500"
+              />
+              <span class="hint">
+                Umami 后台「添加网站」后给出的 script.js 地址；套了反向代理也可以填 /stats/script.js 这类站内路径
+              </span>
+            </div>
+            <div class="frow">
+              <label>Website ID</label>
+              <input
+                v-model="form.umami.website_id"
+                class="input mono"
+                placeholder="3f1b9c2e-8a44-4d17-9c55-2b6a1e0f7d33"
+                maxlength="64"
+              />
+              <span class="hint">Umami 后台里这个网站的 Website ID，只收字母、数字和连字符</span>
             </div>
           </div>
         </section>
@@ -2084,6 +2156,24 @@ onUnmounted(() => {
 .setmain .form .frow > .input { max-width: 380px; }
 .setmain .form .frow > .textarea { max-width: 560px; }
 .inlinerow { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
+/* 埋点状态：一个小圆点 + 一句话，颜色只区分「真在统计 / 差一步 / 没开」 */
+.ustate {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11.5px;
+  color: var(--ink-3);
+}
+.ustate .udot {
+  width: 6px;
+  height: 6px;
+  flex: 0 0 auto;
+  border-radius: 50%;
+  background: currentColor;
+}
+.ustate.on { color: var(--brand); }
+.ustate.warn { color: var(--warn); }
+.ustate.off { color: var(--ink-3); }
 .linkbtn {
   display: inline-flex;
   align-items: center;
