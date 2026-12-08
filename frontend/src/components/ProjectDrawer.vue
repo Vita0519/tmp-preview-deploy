@@ -625,7 +625,7 @@ onMounted(async () => {
                 :model-value="detail.collection?.id ? String(detail.collection.id) : ''"
                 :options="collectionOptions"
                 :disabled="busy"
-                hint="只列出该项目主人在自己名下的分组"
+                hint="只列项目主人的分组"
                 @update:model-value="setCollection"
               />
             </dd>

@@ -48,17 +48,31 @@ const showSearch = computed(() => props.options.length >= 8)
 function place() {
   const r = wrap.value?.getBoundingClientRect()
   if (!r) return
-  // 下拉比触发器窄一档更好看：整行的输入框宽 790 时，短名字铺满一整条反而空
-  const width = Math.max(232, Math.min(Math.round(r.width), 420))
+  // 下拉和触发器同宽：它是这个字段的一部分，宽度缩一截会像飘在旁边的小窗，
+  // 和上下那些整行输入框也对不齐。窄屏下再夹到视口里（抽屉里那个 190 宽的就跟着 190）。
+  const width = Math.max(180, Math.min(Math.round(r.width), window.innerWidth - 16))
   const h = panel.value?.offsetHeight || 0
   const below = window.innerHeight - r.bottom - 12
   const up = h > below && r.top > below
-  pos.value = {
+  const next = {
     left: Math.max(8, Math.min(Math.round(r.left), window.innerWidth - width - 8)),
     top: Math.round(up ? r.top - h - 6 : r.bottom + 6),
     width,
     up,
   }
+  const p = pos.value
+  if (p.left === next.left && p.top === next.top && p.width === next.width && p.up === next.up) return
+  pos.value = next
+}
+
+// 面板高度不是一次就定的：行渲染、说明换行、字体替换都会让它的实际高度变，
+// 位置是按高度往上翻的，差几十像素就会和触发器之间空出一道缝。盯住它，变了就重算。
+let ro = null
+function trackSize() {
+  ro?.disconnect()
+  if (!panel.value || typeof ResizeObserver === 'undefined') return
+  ro = new ResizeObserver(() => place())
+  ro.observe(panel.value)
 }
 
 async function openMenu(step = 0) {
@@ -70,6 +84,8 @@ async function openMenu(step = 0) {
   active.value = idx >= 0 ? idx : 0
   if (step) move(step)
   place()
+  trackSize()
+  requestAnimationFrame(place) // 首帧还会再排一次，补一次更稳
   if (showSearch.value) searchEl.value?.focus()
 }
 
@@ -78,6 +94,8 @@ function close(refocus = false) {
   open.value = false
   query.value = ''
   active.value = -1
+  ro?.disconnect()
+  ro = null
   if (refocus) wrap.value?.querySelector('button')?.focus()
 }
 
@@ -144,6 +162,7 @@ onBeforeUnmount(() => {
   document.removeEventListener('pointerdown', onDocDown, true)
   window.removeEventListener('resize', onRelayout)
   window.removeEventListener('scroll', onRelayout, true)
+  ro?.disconnect()
 })
 </script>
 
