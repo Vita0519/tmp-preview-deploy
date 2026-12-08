@@ -5,7 +5,9 @@ import { confirmAction, store, toast } from '../store'
 import { fmtBytes, fmtDate, fmtRemain, hoursLabel, relTime, typeLabel } from '../format'
 import { allowedText, checkOneTag } from '../tags'
 import { TITLE_RULE, fmtWidth, titleError, titleWidth } from '../namerule'
+import { optionsFor } from '../collections'
 import Icon from './Icon.vue'
+import CollectionPick from './CollectionPick.vue'
 import Sparkline from './Sparkline.vue'
 
 const props = defineProps({
@@ -24,16 +26,11 @@ const showFiles = ref(false)
 const customHours = ref('')
 const collections = ref({ items: [] })
 
-const collectionOptions = computed(() => {
-  const out = []
-  for (const node of collections.value.items || []) {
-    out.push({ id: String(node.id), label: node.name })
-    for (const kid of node.children || []) {
-      out.push({ id: String(kid.id), label: `${node.name} / ${kid.name}` })
-    }
-  }
-  return out
-})
+// 分组归属跟着**项目主人**走，不是跟着当前登录的人：管理员打开别人的项目时，
+// 能选的必须是那个人的分组（后端也按这个口径校验）。
+const collectionOptions = computed(() =>
+  optionsFor(collections.value.items, detail.value?.owner?.id ?? store.user?.id)
+)
 
 const remaining = computed(() => {
   const d = detail.value
@@ -623,16 +620,14 @@ onMounted(async () => {
             <dd>{{ detail.owner?.display_name || '—' }}</dd>
             <dt>分组</dt>
             <dd>
-              <select
-                class="field"
-                style="height: 26px; font-size: 12px; max-width: 180px"
-                :value="detail.collection?.id ? String(detail.collection.id) : ''"
+              <CollectionPick
+                class="drawerpick"
+                :model-value="detail.collection?.id ? String(detail.collection.id) : ''"
+                :options="collectionOptions"
                 :disabled="busy"
-                @change="setCollection($event.target.value)"
-              >
-                <option value="">未归类</option>
-                <option v-for="o in collectionOptions" :key="o.id" :value="o.id">{{ o.label }}</option>
-              </select>
+                hint="只列出该项目主人在自己名下的分组"
+                @update:model-value="setCollection"
+              />
             </dd>
             <dt>文件</dt>
             <dd>{{ detail.file_count }} 个 · {{ fmtBytes(detail.size_bytes) }}</dd>
@@ -705,3 +700,9 @@ onMounted(async () => {
     </template>
   </aside>
 </template>
+
+<style scoped>
+/* 抽屉的 kv 行矮一档，选择器跟着压低，别把整段撑高 */
+.drawerpick { max-width: 190px; }
+.drawerpick :deep(.cpbtn) { height: 26px; font-size: 12px; }
+</style>

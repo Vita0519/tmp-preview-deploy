@@ -1,8 +1,10 @@
 <script setup>
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { api } from '../api'
-import { toast } from '../store'
+import { store, toast } from '../store'
+import { optionsFor } from '../collections'
 import Icon from './Icon.vue'
+import CollectionPick from './CollectionPick.vue'
 
 const props = defineProps({
   collections: { type: Object, default: () => ({ items: [] }) },
@@ -22,18 +24,12 @@ const preview = ref(null)
 const busy = ref(false)
 const error = ref('')
 
-const folderOptions = computed(() => {
-  const out = []
-  for (const node of props.collections.items || []) {
-    out.push({ id: String(node.id), label: node.name })
-    for (const kid of node.children || []) {
-      out.push({ id: String(kid.id), label: `${node.name} / ${kid.name}` })
-    }
-  }
-  return out
-})
+// 导入也是归到自己的分组下，别人的分组列出来只会让人选了再被打回
+const folderOptions = computed(() => optionsFor(props.collections.items, store.user?.id))
 
 function onKey(e) {
+  // 分组选择器展开时 Esc 只关它自己（这个监听在 window 捕获阶段，子组件拦不住）
+  if (document.querySelector('.cpdrop')) return
   if (e.key === 'Escape' && !busy.value) {
     e.stopPropagation()
     emit('close')
@@ -143,10 +139,12 @@ async function doImport() {
       <div class="frow two">
         <div class="frow">
           <label>导入到</label>
-          <select v-model="parentId" class="field">
-            <option value="">顶层（按书签文件夹新建）</option>
-            <option v-for="o in folderOptions" :key="o.id" :value="o.id">{{ o.label }}</option>
-          </select>
+          <CollectionPick
+            v-model="parentId"
+            :options="folderOptions"
+            none-label="顶层（按书签文件夹新建）"
+            :hint="folderOptions.length ? '只列出你自己的分组' : '你还没有分组，导入会按书签文件夹新建'"
+          />
         </div>
         <div class="frow">
           <label>可见性</label>
