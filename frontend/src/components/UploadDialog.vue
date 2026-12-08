@@ -5,7 +5,9 @@ import { store, toast } from '../store'
 import { fmtBytes, hoursLabel } from '../format'
 import { allowedText, checkTags } from '../tags'
 import { TITLE_RULE, clampTitle, fmtWidth, titleError, titleWidth } from '../namerule'
+import { optionsFor } from '../collections'
 import Icon from './Icon.vue'
+import CollectionPick from './CollectionPick.vue'
 
 const emit = defineEmits(['close', 'created'])
 
@@ -53,16 +55,8 @@ const tagCheck = computed(() => checkTags(form.value.tags, store.tagRules))
 const titleW = computed(() => titleWidth(form.value.title))
 const titleErr = computed(() => titleError(form.value.title))
 
-const folderOptions = computed(() => {
-  const out = []
-  for (const node of props.collections.items || []) {
-    out.push({ id: String(node.id), label: node.name })
-    for (const kid of node.children || []) {
-      out.push({ id: String(kid.id), label: `${node.name} / ${kid.name}` })
-    }
-  }
-  return out
-})
+// 分组只列自己的：后端会拦「该分组属于其他成员」，把别人的摆出来等于让人选完再被打回
+const collectionOptions = computed(() => optionsFor(props.collections.items, store.user?.id))
 
 function clampInputTitle() {
   form.value.title = clampTitle(form.value.title)
@@ -101,6 +95,9 @@ onMounted(async () => {
 onUnmounted(() => window.removeEventListener('keydown', onKey, true))
 
 function onKey(e) {
+  // 分组选择器展开时，Esc 只关它自己——弹窗的监听在 window 捕获阶段，
+  // 光靠子组件 stopPropagation 拦不住，得在这里让一让
+  if (document.querySelector('.cpdrop')) return
   if (e.key === 'Escape' && !uploading.value) {
     e.stopPropagation()
     emit('close')
@@ -337,11 +334,14 @@ async function submitLink() {
 
         <div class="frow">
           <label>分组</label>
-          <select v-model="form.collection" class="field">
-            <option value="">未归类</option>
-            <option v-for="o in folderOptions" :key="o.id" :value="o.id">{{ o.label }}</option>
-          </select>
-          <span class="hint">项目多了按分组归类更好找；也可以先空着，回头批量挪</span>
+          <CollectionPick
+            v-model="form.collection"
+            :options="collectionOptions"
+            :hint="collectionOptions.length ? '只列出你自己的分组' : '你还没有分组，可以先在左侧分组栏新建'"
+          />
+          <span class="hint">
+            {{ collectionOptions.length ? '项目只能归到自己的分组下；也可以先空着，回头批量挪' : '也可以先空着，回头在左侧分组栏建好再挪' }}
+          </span>
         </div>
 
         <div class="frow">

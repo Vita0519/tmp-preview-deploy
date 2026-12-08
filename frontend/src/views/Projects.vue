@@ -3,6 +3,7 @@ import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { api, qs } from '../api'
 import { confirmAction, store, toast } from '../store'
 import { fmtNum } from '../format'
+import { rootsOf } from '../collections'
 import Icon from '../components/Icon.vue'
 import StatStrip from '../components/StatStrip.vue'
 import ProjectTable from '../components/ProjectTable.vue'
@@ -95,6 +96,9 @@ const tagsForBar = computed(() => data.facets.tags || [])
 
 // 窄屏侧栏收起后，分组（含「未归类」）只能靠工具栏这个下拉筛
 const multiOwner = computed(() => (colTree.value.owners || []).length > 1)
+// 批量归组只能归到自己的分组：后端对「不属于这个分组的主人」的项目会直接跳过，
+// 把别人的分组列出来等于让人选完再发现没生效
+const myRoots = computed(() => rootsOf(colTree.value.items, store.user?.id))
 const collectionOptions = computed(() => {
   const out = []
   // 管理员视角下不同成员的分组可能同名，带上归属才分得清
@@ -707,13 +711,13 @@ onBeforeUnmount(() => {
     <select
       class="field sm"
       style="min-width: 118px; height: 26px"
-      title="批量归入分组"
+      title="批量归入分组（只列你自己的）"
       @change="bulkMove($event.target.value); $event.target.value = ''"
     >
       <option value="">移到分组…</option>
       <option value="none">移出分组</option>
       <!-- 平铺而不是 optgroup：optgroup 的组名会和分组名重复显示一次，看着像同一个分组出现了两层 -->
-      <template v-for="node in colTree.items" :key="node.id">
+      <template v-for="node in myRoots" :key="node.id">
         <option :value="node.id">{{ node.name }}</option>
         <option v-for="kid in node.children || []" :key="kid.id" :value="kid.id">
           　└ {{ kid.name }}
