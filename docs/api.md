@@ -255,7 +255,7 @@ Chrome、Edge、Firefox、Safari 导出的书签都是同一种 Netscape HTML，
 
 - **`{base}` 由请求头推**：`X-Forwarded-Proto` → `X-Forwarded-Host` → `Host`。反代后面写对配置就自动正确。
 - `og:image` 必须是**绝对地址**，优先级：项目自带的 `og-image.png|jpg|jpeg|webp` / `social.png`
-  （`/p/{slug}/…`）→ 管理员上传的站点图标（`/site-icon`）→ 内置 `/icon-512.png`。
+  （`/p/{slug}/…`）→ 管理员上传的站点图标（`/site-icon`）→ 内置 `/og-card.jpg`（512×512 分享图）。
   微信要求图 ≥300×300，所以不用 180 的 `apple-touch-icon`。
 - 只加在**我们自己渲染的页面**上，用户上传的 HTML 一个字不改；`kind=link` 项目 `/v/` 是 302，
   卡片用的是目标站自己的元信息。
