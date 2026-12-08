@@ -17,6 +17,13 @@ router = APIRouter(tags=["public"])
 
 NOINDEX = {"X-Robots-Tag": "noindex, nofollow"}
 
+# 我们自己渲染的页面（门户 / 预览页）一律 no-cache：
+#   - 不带 Cache-Control 时浏览器会按启发式规则自己缓存，下架、改名、到期后
+#     前进后退还能翻出旧页面；
+#   - 也不能 no-store：我们本来就不落磁盘，no-store 只是让中间层连校验都省掉；
+#   - no-cache = 可以用本地副本，但每次必须先问服务器。配合 /p/ 的 ETag 走 304。
+PAGE_HEADERS = {**NOINDEX, "Cache-Control": "no-cache"}
+
 # 带「推荐」标签的项目在「最新创建」排序里排最前。用 EXISTS 而不是 JOIN，
 # 一个项目命中多个标签时不会出现重复行；切到其它排序时不带这段（假排序比不排序更糟）。
 REC_FIRST = (
@@ -61,7 +68,11 @@ def _portal_sig(conn, accent: str, base: str = ""):
 
 def _serve_page(v, wants_gzip: bool):
     body = v[4] if wants_gzip else v[3].encode("utf-8")
-    headers = {**NOINDEX, "Vary": "Accept-Encoding", "Content-Length": str(len(body))}
+    headers = {
+        **PAGE_HEADERS,
+        "Vary": "Accept-Encoding",
+        "Content-Length": str(len(body)),
+    }
     if wants_gzip:
         # 已经压好了：中间件看到 Content-Encoding 会原样放行，不必再压一遍
         headers["Content-Encoding"] = "gzip"
@@ -316,12 +327,12 @@ def _serve_file(slug: str, rel: str, request: Request):
     return FileResponse(target, media_type=media, headers=headers)
 
 
-@router.get("/p/{slug}")
+@router.api_route("/p/{slug}", methods=["GET", "HEAD"])
 def serve_root(slug: str, request: Request):
     return _serve_file(slug, "", request)
 
 
-@router.get("/p/{slug}/{file_path:path}")
+@router.api_route("/p/{slug}/{file_path:path}", methods=["GET", "HEAD"])
 def serve_file(slug: str, file_path: str, request: Request):
     return _serve_file(slug, file_path, request)
 
@@ -384,7 +395,7 @@ async def download_single_file(slug: str, rel: str, request: Request):
     )
 
 
-@router.get("/v/{slug}")
+@router.api_route("/v/{slug}", methods=["GET", "HEAD"])
 def preview(slug: str, request: Request):
     row = _load(slug)
     user = resolve_user(request)
@@ -407,11 +418,11 @@ def preview(slug: str, request: Request):
     return HTMLResponse(
         pages.preview_page(data, now_ms(), site_title, base_url=_base_url(request)),
         status_code=410 if expired else 200,
-        headers=NOINDEX,
+        headers=PAGE_HEADERS,
     )
 
 
-@router.get("/")
+@router.api_route("/", methods=["GET", "HEAD"])
 def home(request: Request):
     """v2.6.0：根路径默认就是访客门户；ROOT_PAGE=admin 时保持老习惯进后台。"""
     if config.ROOT_PAGE == "admin":
@@ -419,7 +430,7 @@ def home(request: Request):
     return portal(request)
 
 
-@router.get("/portal")
+@router.api_route("/portal", methods=["GET", "HEAD"])
 def portal_legacy(request: Request):
     """老地址：门户在根路径时 301 过去（带上 ?gone=1 等参数）；admin 模式下照常出门户。"""
     if config.ROOT_PAGE == "admin":
@@ -548,11 +559,11 @@ def portal(request: Request):
     )
     if cache_ok:
         _store_page(sig, base, html)
-    return HTMLResponse(html, headers=NOINDEX)
+    return HTMLResponse(html, headers=PAGE_HEADERS)
 
 
-@router.get("/rss.xml")
-@router.get("/feed.xml")
+@router.api_route("/rss.xml", methods=["GET", "HEAD"])
+@router.api_route("/feed.xml", methods=["GET", "HEAD"])
 def rss(request: Request):
     """门户的 RSS：只收门户可见且还没过期的项目。
 
@@ -651,7 +662,7 @@ def _base_url(request: Request) -> str:
     return f"{proto}://{host}"
 
 
-@router.get("/site-icon")
+@router.api_route("/site-icon", methods=["GET", "HEAD"])
 def site_icon():
     """自定义站点图标。没上传过就 404，页面会回落到内置图标。"""
     cur = branding.current()
@@ -664,7 +675,7 @@ def site_icon():
     )
 
 
-@router.get("/site.webmanifest")
+@router.api_route("/site.webmanifest", methods=["GET", "HEAD"])
 def webmanifest():
     """动态 manifest：图标跟着站点图标走，主题色跟着主色走。"""
     cur = branding.current()

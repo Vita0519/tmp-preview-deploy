@@ -55,6 +55,37 @@ app = FastAPI(title="tmp-preview", version=config.VERSION, lifespan=lifespan, do
 # 只压文本类的：图片 / 视频 / zip 压了又慢又可能更大（见 app/gzip.py 顶部的实测）
 app.add_middleware(SmartGZipMiddleware, minimum_size=1024)
 
+
+class _HeadNoBody:
+    """HEAD 只要响应头，不要 body。
+
+    FastAPI 的 `@router.get` 不会像 Starlette 的 `Route` 那样自动带上 HEAD，
+    所以页面路由显式写了 `methods=["GET", "HEAD"]`；但 Starlette 的 Response
+    在 HEAD 下照样把 body 发出去（不合 RFC）。这里统一在 ASGI 层把 body 帧
+    换成空帧，`Content-Length` 保持跟 GET 一致——HEAD 的用处就是拿元信息，
+    长度丢了等于没修。CDN 校验、可用性监控、链接检查器大量依赖 HEAD。
+    """
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http" or scope.get("method") != "HEAD":
+            return await self.app(scope, receive, send)
+
+        async def send_without_body(message):
+            if message["type"] == "http.response.body":
+                if message.get("more_body"):
+                    return  # 还有后续分片，先吞掉，等最后一帧再收尾
+                await send({"type": "http.response.body", "body": b"", "more_body": False})
+                return
+            await send(message)
+
+        await self.app(scope, receive, send_without_body)
+
+
+app.add_middleware(_HeadNoBody)
+
 app.include_router(auth.router)
 app.include_router(collections.router)
 app.include_router(projects.router)
@@ -66,7 +97,8 @@ app.include_router(share.router)
 app.include_router(public.router)
 
 
-@app.get("/api/health")
+# 健康检查要接 HEAD：监控与容器探活常用 HEAD，405 会被判成「服务挂了」。
+@app.api_route("/api/health", methods=["GET", "HEAD"])
 async def health():
     return {"ok": True, "service": "tmp-preview", "version": config.VERSION}
 
@@ -108,14 +140,19 @@ if _assets.is_dir():
     app.mount("/assets", _Assets(directory=str(_assets)), name="assets")
 _fav = config.DIST_DIR / "favicon.svg"
 if _fav.is_file():
-    @app.get("/favicon.svg")
+    @app.api_route("/favicon.svg", methods=["GET", "HEAD"])
     async def favicon():
         return FileResponse(_fav)
 
 
 @app.get("/{full_path:path}")
 async def spa(full_path: str, request: Request):
-    """非 API 路径一律交给前端路由；构建产物不存在时给出提示。"""
+    """非 API 路径一律交给前端路由；构建产物不存在时给出提示。
+
+    这里**故意不支持 HEAD**：它是兜底路由，任何 GET 匹配不到的路径都会落到这儿。
+    给它加上 HEAD，`HEAD /api/health`、`HEAD /download/<slug>` 这类本该 405 的请求
+    就会被兜成「200 + index.html」，比 405 更容易误导监控和链接检查器。
+    """
     index = config.DIST_DIR / "index.html"
     if not index.is_file():
         return HTMLResponse(

@@ -64,7 +64,9 @@ settings(key, value)
 |---|---|
 | `GET /p/<slug>/<path>` | 命中文件 → `FileResponse`；无扩展名 → 补 `index.html`；仍无 → 回退项目 `entry`（SPA 兜底）；路径越界 → 404 |
 | 缓存头 | 入口文档 `no-store`；静态子资源 `public, max-age=300`；均带 `ETag`，命中 `If-None-Match` 返回 304 |
-| 计数 | 只有「入口文档 + `Accept: text/html` + GET」才 +1，子资源与 SPA 内部跳转不重复计 |
+| 页面缓存头 | 门户 `/` 与预览页 `/v/<slug>` 一律 `Cache-Control: no-cache`（可用本地副本，但每次必须先问服务器）。不给这个头，浏览器会按启发式规则自己缓存，项目下架、改名、到期后前进后退还能翻出旧页面 |
+| HEAD | 页面类路径（`/`、`/v/`、`/p/`、`/site.webmanifest`、`/api/health` 等）同时接受 `GET` 与 `HEAD`，HEAD 只回头不回体、`Content-Length` 与 GET 一致，且不计入访问量。`/{full_path:path}` 兜底路由故意**不**接 HEAD，否则 `HEAD /api/xxx` 会被兜成「200 + index.html」 |
+| 计数 | 只有「入口文档 + `Accept: text/html` + GET」才 +1，子资源、SPA 内部跳转与 HEAD 都不重复计 |
 | `GET /download/<slug>` | 有预置 zip 直接发；没有则按需打包（`ZIP_DEFLATED`，保留 mtime）并缓存到 `/data/zips`；项目失效则 302 回门户 |
 | `GET /v/<slug>` | 可见且未到期 → 预览外壳；外链 → 302 到 `link_url`；失效/无权/无入口 → 302 `/?gone=1` |
 
