@@ -9,6 +9,8 @@
   4. 门户与预览页带 Cache-Control: no-cache（浏览器不许凭启发式规则留旧页面）
   5. HEAD 不计入访问量（发现入口文件时只有 GET 才 bump）
   6. /api/health 接受 HEAD（监控与容器探活常用 HEAD，405 会被判成服务挂了）
+  7. 门户 ETag：命中回 304（GET/HEAD 都算）、冷渲染后 ETag 不变、内容变了必须回 200、
+     登录态页面不给 ETag
 
 用法: python tests/check_head_cache.py [--url http://127.0.0.1:8000]
 """
@@ -26,7 +28,7 @@ HTML = b"<!doctype html><meta charset=utf-8><h1>head</h1>"
 PNG = b"\x89PNG\r\n\x1a\n" + b"x" * 2048  # 内容不重要，只用来核对 Content-Length
 
 
-def _req(c: Client, path: str, method: str = "GET", accept: str = "*/*"):
+def _req(c: Client, path: str, method: str = "GET", accept: str = "*/*", extra: dict | None = None):
     """走 Client 的 raw_opener：带上登录 cookie、不跟随重定向（302 要能看见）。
 
     用裸 urlopen 会默认跟随 302，失效项目的断言就全变成 200 了。
@@ -34,6 +36,7 @@ def _req(c: Client, path: str, method: str = "GET", accept: str = "*/*"):
     hdrs = {"User-Agent": "smoke-test", "Accept": accept}
     if c.token:
         hdrs["Authorization"] = "Bearer " + c.token
+    hdrs.update(extra or {})
     req = urllib.request.Request(c.base + path, headers=hdrs, method=method)
     try:
         with c.raw_opener.open(req, timeout=30) as r:
@@ -42,14 +45,85 @@ def _req(c: Client, path: str, method: str = "GET", accept: str = "*/*"):
         return e.code, {k.lower(): v for k, v in (e.headers or {}).items()}, e.read()
 
 
-def head(c: Client, path: str):
+def head(c: Client, path: str, extra: dict | None = None):
     """真正的 HEAD：(状态码, 小写响应头, 实际收到的 body 长度)。"""
-    code, hdrs, body = _req(c, path, "HEAD")
+    code, hdrs, body = _req(c, path, "HEAD", extra=extra)
     return code, hdrs, len(body)
 
 
-def get(c: Client, path: str, accept: str = "*/*"):
-    return _req(c, path, "GET", accept)
+def get(c: Client, path: str, accept: str = "*/*", extra: dict | None = None):
+    return _req(c, path, "GET", accept, extra)
+
+
+def _etag_suite(base: str, admin: Client) -> bool:
+    """门户 ETag：匿名 200 带 ETag → 带 If-None-Match 回 304 → 内容变了必须回 200。
+
+    两件容易被写坏的事：
+      * 门户缓存只对「匿名 + 无查询参数」生效，所以这里必须用一个**不带凭据**的
+        客户端；用登录态打 / 永远是 200 无 ETag（页面本来就因人而异）。
+      * ETag 是按最终 HTML 算的，HTML 里只要有一样东西每次都变（比如服务器时间戳），
+        ETag 就永远对不上。中间的 22 秒等待就是为了等整页缓存过期、逼一次冷渲染，
+        验证「重渲染出来的 HTML 与缓存里那份逐字节相同」。
+    """
+    anon = Client(base)
+    flipped = False
+    code, _, _ = _req(anon, "/")
+    if code == 302:
+        # 门户不公开的环境：临时打开，跑完还原
+        cur = admin.req("GET", "/api/settings")[1]
+        check("门户可公开访问（测试前置）", not cur.get("public_portal"),
+              "public_portal 已经是开的，却仍然 302")
+        admin.req("PATCH", "/api/settings", {"public_portal": True})
+        flipped = True
+        code, _, _ = _req(anon, "/")
+    try:
+        check("匿名访问门户 200", code == 200, str(code))
+        if code != 200:
+            return False
+        _, hh, _ = _req(anon, "/")
+        etag = hh.get("etag", "")
+        check("门户带 ETag", etag.startswith('W/"') and etag.endswith('"'), etag)
+        check("ETag 配 Vary: Accept-Encoding", "accept-encoding" in hh.get("vary", "").lower(),
+              hh.get("vary"))
+        if not etag:
+            return False
+
+        code2, h2, body = _req(anon, "/", extra={"If-None-Match": etag})
+        check("If-None-Match 命中 304", code2 == 304, str(code2))
+        check("304 不带 body", len(body) == 0, f"收到 {len(body)} 字节")
+        check("304 回同样的 ETag", h2.get("etag") == etag, h2.get("etag"))
+        check("304 仍带 no-cache", h2.get("cache-control", "").strip() == "no-cache",
+              h2.get("cache-control"))
+
+        hc, h3, hlen = head(anon, "/", {"If-None-Match": etag})
+        check("HEAD + If-None-Match 也是 304", hc == 304 and hlen == 0, f"{hc} / {hlen} 字节")
+
+        _, lh, _ = _req(admin, "/")
+        check("登录态门户不给 ETag", lh.get("etag") is None, lh.get("etag"))
+
+        time.sleep(22)  # 等 PAGE_TTL（20s）过期，逼一次真正的重渲染
+        code4, _, body4 = _req(anon, "/", extra={"If-None-Match": etag})
+        check("冷渲染后 ETag 不变（页面里没有每次都变的东西）", code4 == 304,
+              f"{code4}，body {len(body4)} 字节")
+
+        old_title = admin.req("GET", "/api/settings")[1].get("site_title") or ""
+        admin.req("PATCH", "/api/settings", {"site_title": old_title + " ·etag"})
+        time.sleep(2.5)  # 2 秒盲区：这段时间内连库都不开，直接给缓存
+        code5, h5, _ = _req(anon, "/", extra={"If-None-Match": etag})
+        new_etag = h5.get("etag", "")
+        check("内容变了不能回 304", code5 == 200, str(code5))
+        check("内容变了 ETag 跟着变", new_etag and new_etag != etag, f"{etag} → {new_etag}")
+
+        admin.req("PATCH", "/api/settings", {"site_title": old_title})
+        time.sleep(2.5)
+        # 拿**原来那个** ETag 来问：内容改回去了，就该重新命中 304
+        code6, h6, _ = _req(anon, "/", extra={"If-None-Match": etag})
+        check("改回去后原 ETag 又能 304", code6 == 304 and h6.get("etag") == etag,
+              f"{code6} / {h6.get('etag')}")
+        return True
+    finally:
+        if flipped:
+            admin.req("PATCH", "/api/settings", {"public_portal": False})
 
 
 def main() -> int:
@@ -104,6 +178,10 @@ def main() -> int:
         _, hh, _ = head(c, path)
         check(f"{label} 带 no-cache", hh.get("cache-control", "").strip() == "no-cache",
               hh.get("cache-control"))
+
+    print("\n[门户 ETag / 304]")
+    if not _etag_suite(base, c):
+        return 1
 
     print("\n[HEAD 不虚增访问量]")
     before = c.req("GET", f"/api/projects/{slug}")[1].get("views")

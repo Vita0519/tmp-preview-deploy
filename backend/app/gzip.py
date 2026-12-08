@@ -103,7 +103,10 @@ class _Responder:
                 return
             headers = MutableHeaders(raw=self.initial_message["headers"])
             headers["Content-Encoding"] = "gzip"
-            headers.add_vary_header("Accept-Encoding")
+            # 上游自己声明过 Vary 的（门户/预览页按 gzip 与原文两种表示发 ETag）
+            # 别再叠一遍，否则会变成 "Accept-Encoding, Accept-Encoding"
+            if "accept-encoding" not in (headers.get("vary") or "").lower():
+                headers.add_vary_header("Accept-Encoding")
             if not more:
                 # 一次性响应：压完还能给出准确的 Content-Length
                 self.file.write(body)

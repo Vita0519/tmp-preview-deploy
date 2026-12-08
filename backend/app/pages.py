@@ -323,7 +323,7 @@ background:radial-gradient(120% 90% at 50% 0%,var(--bg-2,#10131a) 0%,var(--bg-de
 <div class="toast" id="toast"></div>
 <script>
 (function(){{
-  var EXP={expires}, NOW={server_now}, off=0;
+  var EXP={expires}, off=0;
   var el=document.getElementById('cd'), pill=document.getElementById('pill');
   function pad(n){{return n<10?'0'+n:''+n}}
   function fmt(ms){{
@@ -736,7 +736,7 @@ font-weight:500;transition:color .16s}
 
 PORTAL_JS = """
 (function(){
-  var NOW=__NOW__, off=0;
+  var off=0;  // 页面里的 NOW 已经废弃：倒计时一律按浏览器自己的 Date.now() 走
   var grid=document.getElementById('grid'), rows=document.getElementById('rows');
   var dock=document.querySelector('.dock');
   var cards=[].slice.call(grid.querySelectorAll('.card'));
@@ -1478,7 +1478,7 @@ def portal_page(
 {legal}
 </div>
 <script>
-{PORTAL_JS.replace("__NOW__", str(server_now)).replace("__TAGBAR__", str(tag_limit)).replace("__REC__", json.dumps(tagspec.RECOMMEND, ensure_ascii=False)).replace("__SERVER__", "1" if server_mode else "0")}
+{PORTAL_JS.replace("__TAGBAR__", str(tag_limit)).replace("__REC__", json.dumps(tagspec.RECOMMEND, ensure_ascii=False)).replace("__SERVER__", "1" if server_mode else "0")}
 </script>{analytics_snippet()}</body></html>"""
 
 
