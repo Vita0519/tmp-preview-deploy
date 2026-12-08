@@ -86,6 +86,69 @@ def icon_head(slug: str | None = None, accent: str | None = None) -> str:
     return site_icon_links(accent)
 
 
+# ---- 分享卡片（Open Graph） ----
+# 微信从手机浏览器分享时只读 og:*，不认 twitter:*；卡片第一次被抓到就缓存住了,
+# 所以这里给的值要**稳定**：不带时间戳、不带随机参数，改了一会儿才更新是正常的。
+# 站点没有 og 图时用 512 的站点图标（微信要求不小于 300×300，180 的 apple-touch-icon 会被压成小图）。
+OG_IMAGE_NAMES = ("og-image.png", "og-image.jpg", "og-image.jpeg", "og-image.webp", "social.png")
+
+
+def _og_text(text: str, limit: int = 110) -> str:
+    """卡片描述：压成一行，超长截断。微信的卡片只显示两行左右，后面的看不到。"""
+    s = " ".join(str(text or "").split())
+    return s if len(s) <= limit else s[: limit - 1] + "…"
+
+
+def og_image(slug: str | None, base_url: str) -> str:
+    """分享卡片图：项目自带的 og 图 > 自定义站点图标 > 内置 512 图标。
+
+    `og:image` 必须是**绝对地址**，微信客户端不解析相对路径。
+    """
+    base = (base_url or "").rstrip("/")
+    if slug:
+        from . import storage  # 局部导入，避免模块级循环依赖
+        for name in OG_IMAGE_NAMES:
+            try:
+                target = storage.resolve_in_project(slug, name)
+            except Exception:  # noqa: BLE001 - 找不到就当没有
+                target = None
+            if target is not None and target.is_file():
+                return f"{base}/p/{slug}/{name}"
+    custom = branding.current()
+    if custom:
+        return f"{base}{custom['url']}"
+    return f"{base}/icon-512.png"
+
+
+def og_head(
+    *,
+    title: str,
+    description: str,
+    url: str,
+    site_title: str,
+    image: str,
+    kind: str = "website",
+) -> str:
+    """Open Graph 元信息（外加 description / twitter:card，别的 App 也能用上）。"""
+    def meta(key: str, value: str, name: bool = False) -> str:
+        attr = "name" if name else "property"
+        return f'<meta {attr}="{key}" content="{escape(value, quote=True)}">'
+
+    return "\n".join(
+        (
+            meta("og:type", kind),
+            meta("og:site_name", site_title),
+            meta("og:title", title),
+            meta("og:description", description),
+            meta("og:url", url),
+            meta("og:image", image),
+            meta("og:locale", "zh_CN"),
+            meta("description", description, name=True),
+            meta("twitter:card", "summary", name=True),
+        )
+    )
+
+
 def analytics_snippet() -> str:
     """Umami 埋点片段；开关没开、或字段没配齐，都返回空串（默认状态）。
 
@@ -113,7 +176,9 @@ def analytics_snippet() -> str:
     )
 
 
-def preview_page(p: dict, server_now: int, site_title: str, accent: str | None = None) -> str:
+def preview_page(
+    p: dict, server_now: int, site_title: str, accent: str | None = None, base_url: str = ""
+) -> str:
     accent = accent or theme.current()
     title = escape(p["title"])
     owner = escape((p.get("owner") or {}).get("display_name") or "")
@@ -126,6 +191,20 @@ def preview_page(p: dict, server_now: int, site_title: str, accent: str | None =
     size = _human(p["size_bytes"])
     expired = bool(p["expired"])
     missing_entry = kind == "static" and not entry
+
+    # 分享卡片：微信拿 og:* 生成卡片。没写说明就用「谁分享的 + 多大」，
+    # 空着一行描述比没有卡片还难看。
+    og_desc = _og_text(
+        (p.get("description") or "").strip()
+        or (f"{(p.get('owner') or {}).get('display_name') or '有人'} 分享的临时预览 · {size}")
+    )
+    og = og_head(
+        title=p["title"],
+        description=og_desc,
+        url=f"{(base_url or '').rstrip('/')}/v/{p['slug']}",
+        site_title=site_title,
+        image=og_image(p["slug"], base_url),
+    )
 
     body = ""
     if kind == "link":
@@ -155,6 +234,7 @@ def preview_page(p: dict, server_now: int, site_title: str, accent: str | None =
     return f"""<!doctype html><html lang="zh-CN"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="robots" content="noindex,nofollow">
+{og}
 {icon_head(p['slug'], accent)}
 <title>{title} · {escape(site_title)}</title>
 <style>
@@ -1144,6 +1224,7 @@ def portal_page(
     server_mode: bool = False,
     owner_opts: list | None = None,
     total_public: int | None = None,
+    base_url: str = "",
 ) -> str:
     accent = accent or theme.current()
     cols_attr = f' data-cols="{cols}" style="--pcols:{cols}"' if cols in (3, 4, 5) else ''
@@ -1314,8 +1395,17 @@ def portal_page(
             f'<select class="sort owner" id="owner" aria-label="按成员筛选">{opts}</select>'
         )
     who = _author_block(author)
+    # 门户也给自己一张卡片：分享首页时能带站点名与副标题
+    og = og_head(
+        title=site_title,
+        description=_og_text(subtitle or site_title),
+        url=f"{(base_url or '').rstrip('/')}/",
+        site_title=site_title,
+        image=og_image(None, base_url),
+    )
     return f"""<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><title>{escape(site_title)}</title>
+{og}
 {site_icon_links(accent)}
 <link rel="alternate" type="application/rss+xml" title="{escape(site_title)} · 最新项目" href="/rss.xml">
 <meta name="robots" content="noindex">

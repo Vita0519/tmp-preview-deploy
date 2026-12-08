@@ -241,6 +241,28 @@ Chrome、Edge、Firefox、Safari 导出的书签都是同一种 Netscape HTML，
 - 脚本加载失败静默（`onerror` 空实现），Umami 挂了不影响访客；
 - 存在 `settings` 表（key = `umami_enabled` / `umami_script` / `umami_id`），**没有新表**，备份包结构不变。
 
+### 分享卡片（Open Graph）
+
+门户 `/` 与预览外壳 `/v/<slug>` 的 `<head>` 里注入 7 条 `og:*`（外加 `name="description"` 与
+`twitter:card`）。微信从手机浏览器分享时会按这些元信息生成卡片，其他 App 也认同一套。
+
+| 字段 | 门户 | 预览外壳 |
+|---|---|---|
+| `og:title` | 站点名 | 项目名（不含站点名，`og:site_name` 已经带了） |
+| `og:description` | 站点副标题 | 项目说明；没写就用「谁分享的 · 多大」，最长 110 字压成一行 |
+| `og:url` | `{base}/` | `{base}/v/{slug}` |
+| `og:site_name` | 站点名 | 站点名 |
+
+- **`{base}` 由请求头推**：`X-Forwarded-Proto` → `X-Forwarded-Host` → `Host`。反代后面写对配置就自动正确。
+- `og:image` 必须是**绝对地址**，优先级：项目自带的 `og-image.png|jpg|jpeg|webp` / `social.png`
+  （`/p/{slug}/…`）→ 管理员上传的站点图标（`/site-icon`）→ 内置 `/icon-512.png`。
+  微信要求图 ≥300×300，所以不用 180 的 `apple-touch-icon`。
+- 只加在**我们自己渲染的页面**上，用户上传的 HTML 一个字不改；`kind=link` 项目 `/v/` 是 302，
+  卡片用的是目标站自己的元信息。
+- 门户整页缓存把 `{base}` 也算进指纹（2 秒盲缓存同样比对）：页面里有绝对地址，
+  同一份 HTML 不能换个域名还复用。
+- 微信**只在第一次抓取时缓存卡片**，改完标题/图得等它重抓，这是客户端行为，不是服务端缓存。
+
 ### 主题插件与商店（仅管理员）
 
 主题 = `theme.json` **语义令牌清单**（声明式，无可执行代码），内置 `noir`（玄夜·深色，默认）与
