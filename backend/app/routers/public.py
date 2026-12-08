@@ -1,5 +1,6 @@
 """访客侧：项目文件直出、zip 下载、预览外壳、门户列表、RSS。"""
 import gzip
+import hashlib
 import os
 import time
 from html import escape
@@ -16,6 +17,13 @@ from ..security import now_ms, resolve_user
 router = APIRouter(tags=["public"])
 
 NOINDEX = {"X-Robots-Tag": "noindex, nofollow"}
+
+# 我们自己渲染的页面（门户 / 预览页）一律 no-cache：
+#   - 不带 Cache-Control 时浏览器会按启发式规则自己缓存，下架、改名、到期后
+#     前进后退还能翻出旧页面；
+#   - 也不能 no-store：我们本来就不落磁盘，no-store 只是让中间层连校验都省掉；
+#   - no-cache = 可以用本地副本，但每次必须先问服务器。配合 /p/ 的 ETag 走 304。
+PAGE_HEADERS = {**NOINDEX, "Cache-Control": "no-cache"}
 
 # 带「推荐」标签的项目在「最新创建」排序里排最前。用 EXISTS 而不是 JOIN，
 # 一个项目命中多个标签时不会出现重复行；切到其它排序时不带这段（假排序比不排序更糟）。
@@ -59,16 +67,60 @@ def _portal_sig(conn, accent: str, base: str = ""):
     )
 
 
+def _etag_of(html: str) -> str:
+    """门户 ETag 直接由最终的 HTML 算。
+
+    本来打算用 `_portal_sig` 的指纹当 ETag（省一次哈希），但那个指纹只覆盖
+    「项目条数 / 最大 updated_at / 设置 / 主题 / 域名」，漏了几类会真正改内容、
+    却不动 `projects.updated_at` 的操作：打标签/取消标签（写 `project_tags`）、
+    标签改名、成员显示名。漏一处的后果是「页面变了却回 304」，比慢更糟。
+    哈希 600KB 字符串约 1ms，而门户渲染本身是几十毫秒，这点开销换确定性划算。
+
+    用弱校验（W/）：同一个 ETag 有 gzip 与原文两种表示，字节不同但语义一致，
+    强校验会让带 Accept-Encoding 的客户端永远对不上。
+    """
+    return 'W/"' + hashlib.sha1(html.encode("utf-8")).hexdigest()[:20] + '"'
+
+
+def _not_modified(etag: str) -> Response:
+    """304：只要头，不要 body，也不带 Content-Length。"""
+    return Response(
+        status_code=304,
+        headers={**PAGE_HEADERS, "ETag": etag, "Vary": "Accept-Encoding"},
+    )
+
+
+# 门户 HTML 里唯一会随「现在几点」变化的东西，是卡片上的倒计时文案
+# （`剩余 12天3h`）和进度条宽度（`width:47.3%`）。而这两样前端 `tick()`
+# 每秒都会按浏览器自己的 Date.now() 重算（原来那个 `NOW=__NOW__` 早已是
+# 死变量，已删）。所以渲染时把时间抹到 5 分钟一档，肉眼看不到差别，
+# 却让同一档内的 HTML 逐字节相同 —— ETag 才有意义。
+#
+# 不抹的话 ETag 只在 20 秒的 pagecache 有效期内成立，等于白给。
+# 5 分钟这一档也顺手兜住了「页面在浏览器里放很久」的情况：最多偏 5 分钟，
+# 且首屏脚本一跑就被纠正。
+RENDER_NOW_STEP = 300_000
+
+
+def _render_now(now: int) -> int:
+    return now - now % RENDER_NOW_STEP
+
+
 def _serve_page(v, wants_gzip: bool):
     body = v[4] if wants_gzip else v[3].encode("utf-8")
-    headers = {**NOINDEX, "Vary": "Accept-Encoding", "Content-Length": str(len(body))}
+    headers = {
+        **PAGE_HEADERS,
+        "ETag": _etag_of(v[3]),
+        "Vary": "Accept-Encoding",
+        "Content-Length": str(len(body)),
+    }
     if wants_gzip:
         # 已经压好了：中间件看到 Content-Encoding 会原样放行，不必再压一遍
         headers["Content-Encoding"] = "gzip"
     return Response(body, media_type="text/html; charset=utf-8", headers=headers)
 
 
-def _cached_blind(wants_gzip: bool, base: str):
+def _cached_blind(wants_gzip: bool, base: str, if_none_match: str = ""):
     """两秒之内直接给缓存，不碰数据库。
 
     `base` 也必须对上：页面里带 og:url 这类**绝对地址**，同一份 HTML 不能
@@ -76,14 +128,25 @@ def _cached_blind(wants_gzip: bool, base: str):
     """
     v = pagecache.get()
     if v and v[1] == base and time.monotonic() - v[2] < PAGE_REVALIDATE:
+        # 缓存里就有整份 HTML：先比 ETag，一样就直接 304，连数据库都不用碰
+        etag = _etag_of(v[3])
+        if if_none_match and if_none_match == etag:
+            return _not_modified(etag)
         return _serve_page(v, wants_gzip)
     return None
 
 
-def _cached_exact(sig, wants_gzip: bool):
-    """指纹一致才给；不一致说明项目或设置变了，得重渲染。"""
+def _cached_exact(sig, wants_gzip: bool, if_none_match: str = ""):
+    """指纹一致才给；不一致说明项目或设置变了，得重渲染。
+
+    ETag 一律按缓存里那份 HTML 算，跟 _cached_blind 走同一条口径 ——
+    同一个页面不管走哪条路，客户端拿到的 ETag 必须是同一个值。
+    """
     v = pagecache.get()
     if v and v[0] == sig and time.monotonic() - v[2] < PAGE_TTL:
+        etag = _etag_of(v[3])
+        if if_none_match and if_none_match == etag:
+            return _not_modified(etag)
         return _serve_page(v, wants_gzip)
     return None
 
@@ -316,12 +379,12 @@ def _serve_file(slug: str, rel: str, request: Request):
     return FileResponse(target, media_type=media, headers=headers)
 
 
-@router.get("/p/{slug}")
+@router.api_route("/p/{slug}", methods=["GET", "HEAD"])
 def serve_root(slug: str, request: Request):
     return _serve_file(slug, "", request)
 
 
-@router.get("/p/{slug}/{file_path:path}")
+@router.api_route("/p/{slug}/{file_path:path}", methods=["GET", "HEAD"])
 def serve_file(slug: str, file_path: str, request: Request):
     return _serve_file(slug, file_path, request)
 
@@ -384,7 +447,7 @@ async def download_single_file(slug: str, rel: str, request: Request):
     )
 
 
-@router.get("/v/{slug}")
+@router.api_route("/v/{slug}", methods=["GET", "HEAD"])
 def preview(slug: str, request: Request):
     row = _load(slug)
     user = resolve_user(request)
@@ -407,11 +470,11 @@ def preview(slug: str, request: Request):
     return HTMLResponse(
         pages.preview_page(data, now_ms(), site_title, base_url=_base_url(request)),
         status_code=410 if expired else 200,
-        headers=NOINDEX,
+        headers=PAGE_HEADERS,
     )
 
 
-@router.get("/")
+@router.api_route("/", methods=["GET", "HEAD"])
 def home(request: Request):
     """v2.6.0：根路径默认就是访客门户；ROOT_PAGE=admin 时保持老习惯进后台。"""
     if config.ROOT_PAGE == "admin":
@@ -419,7 +482,7 @@ def home(request: Request):
     return portal(request)
 
 
-@router.get("/portal")
+@router.api_route("/portal", methods=["GET", "HEAD"])
 def portal_legacy(request: Request):
     """老地址：门户在根路径时 301 过去（带上 ?gone=1 等参数）；admin 模式下照常出门户。"""
     if config.ROOT_PAGE == "admin":
@@ -435,8 +498,9 @@ def portal(request: Request):
     # 只有「匿名 + 没带查询参数」才缓存：登录态页面不同，带参数的是筛选结果
     cache_ok = user is None and not request.url.query
     base = _base_url(request)
+    inm = request.headers.get("if-none-match") or ""
     if cache_ok:
-        fresh = _cached_blind(wants_gzip, base)
+        fresh = _cached_blind(wants_gzip, base, inm)
         if fresh is not None:
             return fresh
     # 一个门户请求只开一次库：设置、上限、主查询、标签全在这条连接里做完。
@@ -451,7 +515,12 @@ def portal(request: Request):
         accent = theme.current()
         sig = _portal_sig(conn, accent, base) if cache_ok else None
         if sig is not None:
-            hit = _cached_exact(sig, wants_gzip)
+            # 这一步只解决「要不要重渲染」：指纹（项目数 / 最大改动时间 / 设置 /
+            # 主题 / 域名）一致且没过 TTL，就直接把缓存里那份 HTML 给出去。
+            # 304 判断全部下放到下面按 HTML 算 ETag 的地方，这里不再用指纹当 ETag
+            # —— 指纹漏掉打标签、标签改名、成员改显示名（都不动 projects.updated_at），
+            # 拿它当 ETag 会出现「页面明明变了却回 304」。
+            hit = _cached_exact(sig, wants_gzip, inm)
             if hit is not None:
                 return hit
 
@@ -534,7 +603,7 @@ def portal(request: Request):
         items,
         site_title,
         config.SITE_SUBTITLE,
-        now,
+        _render_now(now),
         bool(user),
         author_info,
         accent,
@@ -548,11 +617,17 @@ def portal(request: Request):
     )
     if cache_ok:
         _store_page(sig, base, html)
-    return HTMLResponse(html, headers=NOINDEX)
+    if sig is None:
+        # 登录态 / 筛选结果：不进缓存，也就没有稳定的 ETag 可以给，老老实实 200。
+        return HTMLResponse(html, headers=PAGE_HEADERS)
+    etag = _etag_of(html)
+    if inm and inm == etag:
+        return _not_modified(etag)
+    return HTMLResponse(html, headers={**PAGE_HEADERS, "ETag": etag, "Vary": "Accept-Encoding"})
 
 
-@router.get("/rss.xml")
-@router.get("/feed.xml")
+@router.api_route("/rss.xml", methods=["GET", "HEAD"])
+@router.api_route("/feed.xml", methods=["GET", "HEAD"])
 def rss(request: Request):
     """门户的 RSS：只收门户可见且还没过期的项目。
 
@@ -651,7 +726,7 @@ def _base_url(request: Request) -> str:
     return f"{proto}://{host}"
 
 
-@router.get("/site-icon")
+@router.api_route("/site-icon", methods=["GET", "HEAD"])
 def site_icon():
     """自定义站点图标。没上传过就 404，页面会回落到内置图标。"""
     cur = branding.current()
@@ -664,7 +739,7 @@ def site_icon():
     )
 
 
-@router.get("/site.webmanifest")
+@router.api_route("/site.webmanifest", methods=["GET", "HEAD"])
 def webmanifest():
     """动态 manifest：图标跟着站点图标走，主题色跟着主色走。"""
     cur = branding.current()
