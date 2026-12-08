@@ -6,7 +6,8 @@
   1. 页面类资源 HEAD 状态码与 GET 一致（门户 / 预览页 / 用户页面 / 用户文件 / 清单）
   2. HEAD 只回头不回体，且 Content-Length 与 GET 一致（HEAD 的价值就在元信息）
   3. 失效项目的 HEAD 同样是 302，不被兜成 200
-  4. 门户与预览页带 Cache-Control: no-cache（浏览器不许凭启发式规则留旧页面）
+  4. 页面缓存头分档：预览页永久 `no-cache`；门户匿名档 `public, max-age=0, s-maxage=60`
+     （浏览器仍每次校验，只让边缘挡 60 秒）、登录态档 `private`（边缘绝不许缓存）
   5. HEAD 不计入访问量（发现入口文件时只有 GET 才 bump）
   6. /api/health 接受 HEAD（监控与容器探活常用 HEAD，405 会被判成服务挂了）
   7. 门户 ETag：命中回 304（GET/HEAD 都算）、冷渲染后 ETag 不变、内容变了必须回 200、
@@ -92,7 +93,7 @@ def _etag_suite(base: str, admin: Client) -> bool:
         check("If-None-Match 命中 304", code2 == 304, str(code2))
         check("304 不带 body", len(body) == 0, f"收到 {len(body)} 字节")
         check("304 回同样的 ETag", h2.get("etag") == etag, h2.get("etag"))
-        check("304 仍带 no-cache", h2.get("cache-control", "").strip() == "no-cache",
+        check("304 带上边缘缓存策略", "s-maxage=60" in (h2.get("cache-control") or ""),
               h2.get("cache-control"))
 
         hc, h3, hlen = head(anon, "/", {"If-None-Match": etag})
@@ -100,6 +101,8 @@ def _etag_suite(base: str, admin: Client) -> bool:
 
         _, lh, _ = _req(admin, "/")
         check("登录态门户不给 ETag", lh.get("etag") is None, lh.get("etag"))
+        check("登录态门户是 private（边缘不许缓存）",
+              "private" in (lh.get("cache-control") or ""), lh.get("cache-control"))
 
         time.sleep(22)  # 等 PAGE_TTL（20s）过期，逼一次真正的重渲染
         code4, _, body4 = _req(anon, "/", extra={"If-None-Match": etag})
@@ -174,10 +177,16 @@ def main() -> int:
     check("失效项目 HEAD 与 GET 同为 302", hc == 302 and gc == 302, f"HEAD {hc} / GET {gc}")
 
     print("\n[页面缓存头]")
-    for path, label in [("/", "门户首页"), (f"/v/{slug}", "预览页")]:
-        _, hh, _ = head(c, path)
-        check(f"{label} 带 no-cache", hh.get("cache-control", "").strip() == "no-cache",
-              hh.get("cache-control"))
+    # 预览页任何时候都是 no-cache；门户分两档，这里用登录态客户端（c 带 Bearer）看到的
+    # 必须是 private —— 匿名那档在 _etag_suite 里连 ETag 一起验。
+    _, ph, _ = head(c, f"/v/{slug}")
+    check("预览页 带 no-cache", (ph.get("cache-control") or "").strip() == "no-cache",
+          ph.get("cache-control"))
+    _, hh, _ = head(c, "/")
+    check("登录态门户 带 private", "private" in (hh.get("cache-control") or ""),
+          hh.get("cache-control"))
+    check("登录态门户 不带 s-maxage", "s-maxage" not in (hh.get("cache-control") or ""),
+          hh.get("cache-control"))
 
     print("\n[门户 ETag / 304]")
     if not _etag_suite(base, c):

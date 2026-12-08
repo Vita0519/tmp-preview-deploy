@@ -18,12 +18,28 @@ router = APIRouter(tags=["public"])
 
 NOINDEX = {"X-Robots-Tag": "noindex, nofollow"}
 
-# 我们自己渲染的页面（门户 / 预览页）一律 no-cache：
+# 我们自己渲染的页面（预览页 / 登录态与筛选结果）一律 no-cache：
 #   - 不带 Cache-Control 时浏览器会按启发式规则自己缓存，下架、改名、到期后
 #     前进后退还能翻出旧页面；
 #   - 也不能 no-store：我们本来就不落磁盘，no-store 只是让中间层连校验都省掉；
-#   - no-cache = 可以用本地副本，但每次必须先问服务器。配合 /p/ 的 ETag 走 304。
+#   - no-cache = 可以用本地副本，但每次必须先问服务器。配合 ETag 走 304。
 PAGE_HEADERS = {**NOINDEX, "Cache-Control": "no-cache"}
+
+# 访客门户（匿名 + 无查询参数，也就是唯一走整页缓存的那一档）单独一套头：
+#   max-age=0        浏览器行为一行没变，仍然是「每次先问一次」，靠 ETag 拿 304；
+#   s-maxage=60      只对共享缓存（Cloudflare 边缘）生效，回源这一步被挡掉 60 秒。
+#                    这是这个站最大的一笔 TTFB：跨境回源 600~1800ms vs 边缘 30~90ms。
+#   stale-if-error   NAS 重启那几分钟，边缘继续发上一份页面，而不是甩一个 502。
+# 代价是门户列表最长陈旧 60 秒；点进去的 /v/ 是实时的，权限与到期判断一点没松。
+PORTAL_HEADERS = {
+    **NOINDEX,
+    "Cache-Control": "public, max-age=0, s-maxage=60, stale-if-error=600",
+}
+
+# 登录态门户：页面里有「新建项目」这类因人而异的按钮，绝不能让边缘缓存后发给别人。
+# `private` 是标准写法，CF 见到就不落边缘；相比之下 Vary: Cookie 会按 cookie 值分桶，
+# 命中率直接归零。
+PRIVATE_HEADERS = {**NOINDEX, "Cache-Control": "private, max-age=0"}
 
 # 带「推荐」标签的项目在「最新创建」排序里排最前。用 EXISTS 而不是 JOIN，
 # 一个项目命中多个标签时不会出现重复行；切到其它排序时不带这段（假排序比不排序更糟）。
@@ -86,7 +102,7 @@ def _not_modified(etag: str) -> Response:
     """304：只要头，不要 body，也不带 Content-Length。"""
     return Response(
         status_code=304,
-        headers={**PAGE_HEADERS, "ETag": etag, "Vary": "Accept-Encoding"},
+        headers={**PORTAL_HEADERS, "ETag": etag, "Vary": "Accept-Encoding"},
     )
 
 
@@ -109,7 +125,7 @@ def _render_now(now: int) -> int:
 def _serve_page(v, wants_gzip: bool):
     body = v[4] if wants_gzip else v[3].encode("utf-8")
     headers = {
-        **PAGE_HEADERS,
+        **PORTAL_HEADERS,
         "ETag": _etag_of(v[3]),
         "Vary": "Accept-Encoding",
         "Content-Length": str(len(body)),
@@ -618,12 +634,13 @@ def portal(request: Request):
     if cache_ok:
         _store_page(sig, base, html)
     if sig is None:
-        # 登录态 / 筛选结果：不进缓存，也就没有稳定的 ETag 可以给，老老实实 200。
-        return HTMLResponse(html, headers=PAGE_HEADERS)
+        # 登录态 / 带查询参数的筛选结果：不进整页缓存，也就没有稳定的 ETag 可以给。
+        # 登录态还必须显式 private —— 否则边缘会缓存这份带「新建项目」的页面发给访客。
+        return HTMLResponse(html, headers=PRIVATE_HEADERS if user else PAGE_HEADERS)
     etag = _etag_of(html)
     if inm and inm == etag:
         return _not_modified(etag)
-    return HTMLResponse(html, headers={**PAGE_HEADERS, "ETag": etag, "Vary": "Accept-Encoding"})
+    return HTMLResponse(html, headers={**PORTAL_HEADERS, "ETag": etag, "Vary": "Accept-Encoding"})
 
 
 @router.api_route("/rss.xml", methods=["GET", "HEAD"])
