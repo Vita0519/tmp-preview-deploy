@@ -44,7 +44,7 @@ PORTAL_SIG_KEYS = (
 )
 
 
-def _portal_sig(conn, accent: str):
+def _portal_sig(conn, accent: str, base: str = ""):
     p = conn.execute(
         "SELECT COUNT(*) c, IFNULL(MAX(updated_at),0) u, IFNULL(MAX(created_at),0) k FROM projects"
     ).fetchone()
@@ -52,11 +52,15 @@ def _portal_sig(conn, accent: str):
     rows = conn.execute(
         f"SELECT key, value FROM settings WHERE key IN ({mark})", PORTAL_SIG_KEYS
     ).fetchall()
-    return (p["c"], p["u"], p["k"], accent, tuple(sorted((r["key"], r["value"]) for r in rows)))
+    # base 也算进指纹：页面里有 og:url 这种绝对地址的元信息，换域名访问时不能给旧缓存
+    return (
+        p["c"], p["u"], p["k"], accent, base.rstrip("/"),
+        tuple(sorted((r["key"], r["value"]) for r in rows)),
+    )
 
 
 def _serve_page(v, wants_gzip: bool):
-    body = v[3] if wants_gzip else v[2].encode("utf-8")
+    body = v[4] if wants_gzip else v[3].encode("utf-8")
     headers = {**NOINDEX, "Vary": "Accept-Encoding", "Content-Length": str(len(body))}
     if wants_gzip:
         # 已经压好了：中间件看到 Content-Encoding 会原样放行，不必再压一遍
@@ -64,10 +68,14 @@ def _serve_page(v, wants_gzip: bool):
     return Response(body, media_type="text/html; charset=utf-8", headers=headers)
 
 
-def _cached_blind(wants_gzip: bool):
-    """两秒之内直接给缓存，不碰数据库。"""
+def _cached_blind(wants_gzip: bool, base: str):
+    """两秒之内直接给缓存，不碰数据库。
+
+    `base` 也必须对上：页面里带 og:url 这类**绝对地址**，同一份 HTML 不能
+    换个域名访问还拿原来的（本机 127.0.0.1 与反代域名交替访问时最容易踩到）。
+    """
     v = pagecache.get()
-    if v and time.monotonic() - v[1] < PAGE_REVALIDATE:
+    if v and v[1] == base and time.monotonic() - v[2] < PAGE_REVALIDATE:
         return _serve_page(v, wants_gzip)
     return None
 
@@ -75,13 +83,15 @@ def _cached_blind(wants_gzip: bool):
 def _cached_exact(sig, wants_gzip: bool):
     """指纹一致才给；不一致说明项目或设置变了，得重渲染。"""
     v = pagecache.get()
-    if v and v[0] == sig and time.monotonic() - v[1] < PAGE_TTL:
+    if v and v[0] == sig and time.monotonic() - v[2] < PAGE_TTL:
         return _serve_page(v, wants_gzip)
     return None
 
 
-def _store_page(sig, html: str) -> None:
-    pagecache.put((sig, time.monotonic(), html, gzip.compress(html.encode("utf-8"), 6)))
+def _store_page(sig, base: str, html: str) -> None:
+    pagecache.put(
+        (sig, base, time.monotonic(), html, gzip.compress(html.encode("utf-8"), 6))
+    )
 
 
 
@@ -395,7 +405,7 @@ def preview(slug: str, request: Request):
     data["expired"] = expired
     site_title = get_setting("site_title") or config.SITE_TITLE
     return HTMLResponse(
-        pages.preview_page(data, now_ms(), site_title),
+        pages.preview_page(data, now_ms(), site_title, base_url=_base_url(request)),
         status_code=410 if expired else 200,
         headers=NOINDEX,
     )
@@ -424,8 +434,9 @@ def portal(request: Request):
     wants_gzip = "gzip" in (request.headers.get("accept-encoding") or "").lower()
     # 只有「匿名 + 没带查询参数」才缓存：登录态页面不同，带参数的是筛选结果
     cache_ok = user is None and not request.url.query
+    base = _base_url(request)
     if cache_ok:
-        fresh = _cached_blind(wants_gzip)
+        fresh = _cached_blind(wants_gzip, base)
         if fresh is not None:
             return fresh
     # 一个门户请求只开一次库：设置、上限、主查询、标签全在这条连接里做完。
@@ -438,7 +449,7 @@ def portal(request: Request):
             return RedirectResponse("/admin/login?back=/", status_code=302)
 
         accent = theme.current()
-        sig = _portal_sig(conn, accent) if cache_ok else None
+        sig = _portal_sig(conn, accent, base) if cache_ok else None
         if sig is not None:
             hit = _cached_exact(sig, wants_gzip)
             if hit is not None:
@@ -533,9 +544,10 @@ def portal(request: Request):
         server_mode=server_mode,
         owner_opts=owner_opts,
         total_public=total_public,
+        base_url=base,
     )
     if cache_ok:
-        _store_page(sig, html)
+        _store_page(sig, base, html)
     return HTMLResponse(html, headers=NOINDEX)
 
 
