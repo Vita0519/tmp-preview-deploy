@@ -89,7 +89,8 @@ def icon_head(slug: str | None = None, accent: str | None = None) -> str:
 # ---- 分享卡片（Open Graph） ----
 # 微信从手机浏览器分享时只读 og:*，不认 twitter:*；卡片第一次被抓到就缓存住了,
 # 所以这里给的值要**稳定**：不带时间戳、不带随机参数，改了一会儿才更新是正常的。
-# 站点没有 og 图时用 512 的站点图标（微信要求不小于 300×300，180 的 apple-touch-icon 会被压成小图）。
+# 没有项目专属图时统一用这张 512 分享图（frontend/public/og-card.jpg）：
+# 微信要求不小于 300×300，180 的 apple-touch-icon 会被压成缩略小图。
 OG_IMAGE_NAMES = ("og-image.png", "og-image.jpg", "og-image.jpeg", "og-image.webp", "social.png")
 
 
@@ -100,7 +101,7 @@ def _og_text(text: str, limit: int = 110) -> str:
 
 
 def og_image(slug: str | None, base_url: str) -> str:
-    """分享卡片图：项目自带的 og 图 > 自定义站点图标 > 内置 512 图标。
+    """分享卡片图：项目自带的 og 图 > 自定义站点图标 > 内置 512 分享图（og-card.jpg）。
 
     `og:image` 必须是**绝对地址**，微信客户端不解析相对路径。
     """
@@ -117,7 +118,7 @@ def og_image(slug: str | None, base_url: str) -> str:
     custom = branding.current()
     if custom:
         return f"{base}{custom['url']}"
-    return f"{base}/icon-512.png"
+    return f"{base}/og-card.jpg"
 
 
 def og_head(
