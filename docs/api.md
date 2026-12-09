@@ -30,6 +30,7 @@
 | PATCH | `/api/projects/{slug}` | ✍ | 改属性：`title,description,tags[],visibility,allow_download,expire_action,hours,permanent,expires_at,slug(改名),revive,collection_id`（`null` / `"none"` = 移出分组）。`allow_download` 只对静态站生效，外链传了也忽略 |
 | DELETE | `/api/projects/{slug}` | ✍ | 删除项目与文件 |
 | POST | `/api/projects/bulk` | ✍ | `{slugs[], action}`，action ∈ `delete, expire, permanent, extend, allow_download, deny_download, visibility, tag_add, collection, recommend, unrecommend`（`collection` 带 `collection_id`，`null` = 移出；`recommend`/`unrecommend` 仅 admin，否则 403） |
+| GET | `/api/projects/download.zip` | ✍ | **打包下载**：`slugs=a,b,c`（≤200）或 `scope=all` + 列表同款筛选（`q,agent,tag,kind,status,visibility,collection,expiring_hours`）。每个项目一个文件夹 `<账号>/<slug>/`，根上带 `manifest.json` 与 `README.txt`；外链项目不进包，只记在 manifest 的 `links` 里。按「能编辑就能拿走」判权限，**不看**项目级 `allow_download`；不写访客下载计数 |
 | POST | `/api/projects/{slug}/reset-views` | ✍ | 访问计数清零 |
 | GET | `/api/stats/trend` | ✍ | 近 N 天访问趋势（默认 14） |
 
