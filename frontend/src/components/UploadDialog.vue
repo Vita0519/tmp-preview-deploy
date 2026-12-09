@@ -26,7 +26,7 @@ const form = ref({
   hours: '', // 空 = 跟随可见性默认
   forever: false,
   expire_action: 'block',
-  allow_download: true, // 文件夹传上来就该能直接下走，默认开着
+  allow_download: false, // 静态站默认只预览，真要人把文件带走再勾上
   visibility: 'link',
   link_url: '',
 })
@@ -410,9 +410,10 @@ async function submitLink() {
               <label class="check">
                 <input v-model="form.forever" type="checkbox" /> 永久保存（不自动到期）
               </label>
-              <label class="check">
+              <label v-if="mode !== 'zip'" class="check" title="静态站默认只做在线预览，勾上后访客可整包或单文件下载">
                 <input v-model="form.allow_download" type="checkbox" /> 允许下载（整包 zip + 单个文件）
               </label>
+              <span v-else class="hint">压缩包项目本身就是下载内容，始终可下载</span>
             </div>
 
             <div class="frow">

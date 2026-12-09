@@ -631,12 +631,14 @@ onMounted(async () => {
             </dd>
             <dt>文件</dt>
             <dd>{{ detail.file_count }} 个 · {{ fmtBytes(detail.size_bytes) }}</dd>
-            <dt>下载</dt>
-            <dd>
-              <button class="linkbtn" :disabled="busy" @click="toggleDownload">
-                {{ detail.allow_download ? '已开放，点击关闭' : '已关闭，点击开放' }}
-              </button>
-            </dd>
+            <template v-if="detail.kind !== 'link'">
+              <dt>下载</dt>
+              <dd>
+                <button class="linkbtn" :disabled="busy" @click="toggleDownload">
+                  {{ detail.allow_download ? '已开放，点击关闭' : '已关闭，点击开放' }}
+                </button>
+              </dd>
+            </template>
             <dt>可见性</dt>
             <dd style="display: flex; gap: 8px">
               <button class="linkbtn" :class="{ dim: detail.visibility !== 'portal' }" @click="setVisibility('portal')">门户</button>
@@ -694,7 +696,7 @@ onMounted(async () => {
         <a class="btn primary" :href="detail.kind === 'link' ? detail.link_url : previewUrl" target="_blank" rel="noopener" style="flex: 1">
           <Icon name="external" :size="16" /> 打开预览
         </a>
-        <a v-if="detail.allow_download" class="btn" :href="`/download/${detail.slug}`">下载 zip</a>
+        <a v-if="detail.allow_download && detail.kind !== 'link'" class="btn" :href="`/download/${detail.slug}`">下载 zip</a>
         <button class="btn ghost" @click="copy(`/p/${detail.slug}/`, '原始路径已复制')">复制原始路径</button>
       </div>
     </template>

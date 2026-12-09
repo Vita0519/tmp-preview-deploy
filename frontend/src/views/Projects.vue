@@ -341,9 +341,13 @@ async function bulk(action, extra = {}, label = '') {
     const extraBits = []
     if (d.expired) extraBits.push(`${d.expired} 个已到期（需先续期才会出现在门户）`)
     if (d.skipped) {
-      extraBits.push(action === 'collection'
-        ? `${d.skipped} 个不属于这个分组的主人，已跳过（分组只能放主人自己的项目）`
-        : `${d.skipped} 个无权操作已跳过`)
+      extraBits.push(
+        action === 'collection'
+          ? `${d.skipped} 个不属于这个分组的主人，已跳过（分组只能放主人自己的项目）`
+          : action === 'allow_download' || action === 'deny_download'
+            ? `${d.skipped} 个外链项目没有文件，已跳过`
+            : `${d.skipped} 个无权操作已跳过`,
+      )
     }
     if (d.trimmed) {
       extraBits.push(

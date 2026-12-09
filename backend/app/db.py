@@ -188,6 +188,28 @@ def init_db() -> None:
         _migrate_owner(conn)
         _repair_groups(conn)
         _migrate_tag_bar(conn)
+        _migrate_download_scope(conn)
+
+
+def _migrate_download_scope(conn) -> None:
+    """外链项目的「开放下载」是一次纯粹的空转。
+
+    link 项目没有任何文件，公开的 /download/<slug> 对它是直接 302 跳目标站，
+    开关置 1 只会让抽屉和批量条显示一个点了没反应的操作。
+    这里把存量 link 的 allow_download 统一清 0；zip 与静态站都不动
+    （压缩包上传时就强制开放，静态站是真正需要这个开关的类型）。
+    """
+    key = "download_scope_v1"
+    row = conn.execute("SELECT value FROM settings WHERE key=?", (key,)).fetchone()
+    if row and row["value"] == "1":
+        return
+    n = conn.execute(
+        "UPDATE projects SET allow_download=0 WHERE kind='link' AND allow_download<>0"
+    ).rowcount
+    if n:
+        print(f"[migrate] {n} 个外链项目的下载开关已清 0", flush=True)
+    conn.execute("INSERT OR IGNORE INTO settings(key, value) VALUES(?, '1')", (key,))
+    conn.execute("UPDATE settings SET value='1' WHERE key=?", (key,))
 
 
 def _migrate_tag_bar(conn) -> None:
