@@ -25,9 +25,9 @@
 |---|---|---|---|
 | GET | `/api/projects` | ✍ | 列表。参数：`q`、`agent`、`tag`(可重复)、`kind`、`status`(online/expired/permanent/all)、`visibility`、`collection`(分组 id / `none`)、`expiring_hours`、`sort`、`order`、`limit`、`offset`。返回 `items`、`total`、`stats`、`facets`、`server_now` |
 | GET | `/api/projects/{slug}` | ✍ | 详情：含 `files[]`、`daily_views[]`、`events[]` |
-| POST | `/api/projects` | ✍ | 上传（multipart）：`slug,title,description,tags,hours,forever,expire_action,allow_download,visibility,collection,files[],zip,owner(管理员)`。`hours` 省略时按可见性取默认时长；`allow_download` **默认为开**，传 `0` 才关；`collection` 是分组 id 或 `none` |
+| POST | `/api/projects` | ✍ | 上传（multipart）：`slug,title,description,tags,hours,forever,expire_action,allow_download,visibility,collection,files[],zip,owner(管理员)`。`hours` 省略时按可见性取默认时长；`allow_download` **默认为关**（静态站默认只预览，传 `1` 才开放）；zip 包项目上传时自动置为开放；外链项目恒为关；`collection` 是分组 id 或 `none` |
 | POST | `/api/projects/link` | ✍ | 登记外链：`{link_url,title,slug,description,tags,hours,forever,visibility,collection_id}` |
-| PATCH | `/api/projects/{slug}` | ✍ | 改属性：`title,description,tags[],visibility,allow_download,expire_action,hours,permanent,expires_at,slug(改名),revive,collection_id`（`null` / `"none"` = 移出分组） |
+| PATCH | `/api/projects/{slug}` | ✍ | 改属性：`title,description,tags[],visibility,allow_download,expire_action,hours,permanent,expires_at,slug(改名),revive,collection_id`（`null` / `"none"` = 移出分组）。`allow_download` 只对静态站生效，外链传了也忽略 |
 | DELETE | `/api/projects/{slug}` | ✍ | 删除项目与文件 |
 | POST | `/api/projects/bulk` | ✍ | `{slugs[], action}`，action ∈ `delete, expire, permanent, extend, allow_download, deny_download, visibility, tag_add, collection, recommend, unrecommend`（`collection` 带 `collection_id`，`null` = 移出；`recommend`/`unrecommend` 仅 admin，否则 403） |
 | POST | `/api/projects/{slug}/reset-views` | ✍ | 访问计数清零 |
@@ -340,7 +340,7 @@ Chrome、Edge、Firefox、Safari 导出的书签都是同一种 Netscape HTML，
 | GET | `/api/public/p/{slug}` | 🟢 | 项目公开信息 + `server_now` |
 | GET | `/v/{slug}` | 🟢 | 预览外壳（倒计时、下载、复制链接）；外链项目 **记一次访问后 302 直达目标站**，失效/无权访问 **302 回 `/?gone=1`** |
 | GET | `/p/{slug}/{path}` | 🟢 | 项目文件；无扩展名补 `index.html`；SPA 回退到 `entry` |
-| GET | `/download/{slug}` | 🟢 | zip 下载（需项目开启 `allow_download`）；失效同样 302 回门户 |
+| GET | `/download/{slug}` | 🟢 | zip 下载（静态站需项目开启 `allow_download`，zip 包项目上传时已自动开启）；外链项目没有文件，302 到目标站；失效同样 302 回门户 |
 | GET | `/download/{slug}/{rel}` | 🟢 | **单个文件**下载（文件名取原名，中文名走 RFC 5987）；`allow_download=0` → 403；非静态项目（zip 包）自动回落到整包下载；`../` 越界一律 404 |
 | GET | `/` | 🟢/👤 | 门户列表（`PUBLIC_PORTAL=1` 或已登录） |
 | GET | `/rss.xml`、`/feed.xml` | 🟢/👤 | 门户 RSS（最近 50 个门户可见且未过期项目）；门户不公开且未登录 → 404 |

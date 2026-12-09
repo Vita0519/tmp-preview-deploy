@@ -397,8 +397,9 @@ async def upload_project(request: Request, user: dict = Depends(current_user)):
     expire_action = str(form.get("expire_action") or "")
     if expire_action not in EXPIRE_ACTIONS:
         expire_action = default_expire_action()
-    # 下载开关默认开：文件夹传上来就是个能直接下走的东西，不该还要再点一次
-    allow_download = str(form.get("allow_download") or "1").lower() in ("1", "true", "yes", "on")
+    # 下载开关默认关：静态站默认只做预览，真要让人把文件带走再显式打开。
+    # zip 包项目例外（见下面 kind == "zip" 那段），它没有预览，不开放下载等于废项目。
+    allow_download = str(form.get("allow_download") or "0").lower() in ("1", "true", "yes", "on")
     visibility = str(form.get("visibility") or "link")
     if visibility not in VISIBILITY:
         visibility = "link"
@@ -592,8 +593,8 @@ async def create_link(request: Request, user: dict = Depends(current_user)):
             _raise_title_conflict(dup, title)
         cur = conn.execute(
             "INSERT INTO projects(slug, title, description, owner_id, kind, link_url, visibility, "
-            "collection_id, expire_action, expires_at, status, created_at, updated_at) "
-            "VALUES(?,?,?,?,'link',?,?,?,?,?,'active',?,?)",
+            "allow_download, collection_id, expire_action, expires_at, status, created_at, updated_at) "
+            "VALUES(?,?,?,?,'link',?,?,0,?,?,?,'active',?,?)",
             (slug, title, _clamp_desc(body.get("description")), user["id"], url, visibility,
              collection_id, body.get("expire_action") or default_expire_action(), expires_at, t, t),
         )
@@ -609,6 +610,10 @@ async def create_link(request: Request, user: dict = Depends(current_user)):
 async def patch_project(slug: str, request: Request, user: dict = Depends(current_user)):
     row = fetch_project(slug, user)
     body = await request.json()
+    # 外链没有文件，下载开关对它没有意义：只传这一个字段时直接忽略，
+    # 别让它白改 updated_at（列表按更新时间排序会莫名其妙跳到最前）
+    if row["kind"] == "link" and set(body.keys()) <= {"allow_download"}:
+        return project_dict(row, origin_of(request), _current_tags(row["id"]))
     sets: list[str] = []
     args: list = []
     tags = None
@@ -632,7 +637,9 @@ async def patch_project(slug: str, request: Request, user: dict = Depends(curren
     if "visibility" in body and body["visibility"] in VISIBILITY:
         sets.append("visibility=?")
         args.append(body["visibility"])
-    if "allow_download" in body:
+    # 下载开关只对静态站有意义：外链没有文件，传进来的值一律忽略
+    # （压缩包的开关维持原样，不走这条限制）
+    if "allow_download" in body and row["kind"] != "link":
         sets.append("allow_download=?")
         args.append(1 if body["allow_download"] else 0)
     if "share_enabled" in body:
@@ -793,6 +800,10 @@ async def bulk_action(request: Request, user: dict = Depends(current_user)):
                     (base + int(hours * 3600_000), now, row["id"]),
                 )
         elif action in ("allow_download", "deny_download"):
+            # 外链没有文件，这个开关对它没有意义：跳过并计入 skipped，别让整批静默成功
+            if row["kind"] == "link":
+                skipped += 1
+                continue
             with db() as conn:
                 conn.execute(
                     "UPDATE projects SET allow_download=?, updated_at=? WHERE id=?",
