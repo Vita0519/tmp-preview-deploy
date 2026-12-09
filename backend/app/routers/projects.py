@@ -1,14 +1,16 @@
-"""项目相关 API：列表（筛选/排序/分面）、上传、改属性、删除、批量操作。"""
+"""项目相关 API：列表（筛选/排序/分面）、上传、改属性、删除、批量操作、打包下载。"""
+import json
 import os
 import re
 import sqlite3
 import tempfile
 import time
+import zipfile
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.concurrency import run_in_threadpool
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, StreamingResponse
 
 from .. import collections as colls, config, defaults, namerule, sharehint, storage, tagspec, views
 from ..db import db, get_setting, log_event, set_tags, tag_cap, tx
@@ -91,6 +93,93 @@ def _scope_clause(user: dict) -> tuple[str, list]:
     return "p.owner_id = ?", [user["id"]]
 
 
+def _filter_sql(
+    conn,
+    user: dict,
+    *,
+    now: int,
+    q: str = "",
+    agent: str = "",
+    tag: list[str] | None = None,
+    kind: str = "",
+    status: str = "online",
+    visibility: str = "",
+    collection: str = "",
+    expiring_hours: float = 0,
+) -> tuple[str, list]:
+    """列表页和「打包下载」共用同一套筛选。
+
+    共用的理由：工具条上的「下载全部」必须等于眼前看到的这一屏结果，
+    两边各写一遍迟早会漂——某一边加了筛选条件，另一边还在按旧口径打包。
+    """
+    scope_sql, scope_args = _scope_clause(user)
+    where = [scope_sql]
+    args: list = list(scope_args)
+
+    if q.strip():
+        like = "%" + q.strip().replace("%", "").replace("_", "") + "%"
+        where.append("(p.title LIKE ? OR p.description LIKE ? OR p.slug LIKE ?)")
+        args += [like, like, like]
+
+    if agent and user["role"] == "admin":
+        where.append("u.username = ?")
+        args.append(agent)
+
+    if kind and kind in KINDS:
+        where.append("p.kind = ?")
+        args.append(kind)
+
+    if visibility and visibility in VISIBILITY:
+        where.append("p.visibility = ?")
+        args.append(visibility)
+
+    # 分组：空 = 全部；none = 未归类；数字 = 这个分组（含子分组）
+    if collection:
+        if collection in ("none", "0", "unassigned"):
+            where.append("p.collection_id IS NULL")
+        else:
+            try:
+                cid = int(collection)
+            except ValueError:
+                # 以前这里会静默当成「全部」，看着像筛选生效了其实没筛，很容易被骗
+                raise HTTPException(status_code=400, detail="collection 参数不合法，要 id 或 none") from None
+            ids = colls.subtree_ids(conn, cid)
+            marks = ",".join("?" * len(ids))
+            where.append(f"p.collection_id IN ({marks})")
+            args += ids
+
+    # 过一遍归一化：库里存的是 3d，前端/CLI 传 3D 也要能命中
+    tag_names = [tagspec.normalize_name(t) for t in (tag or []) if not t.startswith("kind:")]
+    tag_names = [t for t in tag_names if t]
+    if tag_names:
+        marks = ",".join("?" * len(tag_names))
+        where.append(
+            f"EXISTS (SELECT 1 FROM project_tags pt JOIN tags t ON t.id=pt.tag_id "
+            f"WHERE pt.project_id=p.id AND t.name IN ({marks}))"
+        )
+        args += tag_names
+
+    expired_expr = "(p.status='expired' OR (p.expires_at IS NOT NULL AND p.expires_at<=?))"
+    if status == "online":
+        where.append("p.status='active' AND (p.expires_at IS NULL OR p.expires_at>?)")
+        args.append(now)
+    elif status == "expired":
+        where.append(expired_expr)
+        args.append(now)
+    elif status == "permanent":
+        where.append("p.status='active' AND p.expires_at IS NULL")
+    elif status == "deleted":
+        where.append("p.status='deleted'")
+    else:
+        where.append("p.status<>'deleted'")
+
+    if expiring_hours and expiring_hours > 0:
+        where.append("p.expires_at IS NOT NULL AND p.expires_at <= ? AND p.expires_at > ?")
+        args += [now + int(expiring_hours * 3600_000), now]
+
+    return " AND ".join(where), args
+
+
 def _parse_tags(raw, user: dict | None = None, old_tags=None) -> list[str]:
     """标签一律过 tagspec：归一化 + 字符/长度/数量校验，不合规抛 TagError（→422）。
 
@@ -162,78 +251,16 @@ def list_projects(
 ):
     now = now_ms()
     scope_sql, scope_args = _scope_clause(user)
-    where = [scope_sql]
-    args: list = list(scope_args)
-
-    if q.strip():
-        like = "%" + q.strip().replace("%", "").replace("_", "") + "%"
-        where.append("(p.title LIKE ? OR p.description LIKE ? OR p.slug LIKE ?)")
-        args += [like, like, like]
-
-    if agent and user["role"] == "admin":
-        where.append("u.username = ?")
-        args.append(agent)
-
-    if kind and kind in KINDS:
-        where.append("p.kind = ?")
-        args.append(kind)
-
-    if visibility and visibility in VISIBILITY:
-        where.append("p.visibility = ?")
-        args.append(visibility)
-
-    # 分组：空 = 全部；none = 未归类；数字 = 这个分组（含子分组）
-    if collection:
-        if collection in ("none", "0", "unassigned"):
-            where.append("p.collection_id IS NULL")
-        else:
-            try:
-                cid = int(collection)
-            except ValueError:
-                # 以前这里会静默当成「全部」，看着像筛选生效了其实没筛，很容易被骗
-                raise HTTPException(status_code=400, detail="collection 参数不合法，要 id 或 none") from None
-            with db() as conn:
-                ids = colls.subtree_ids(conn, cid)
-            marks = ",".join("?" * len(ids))
-            where.append(f"p.collection_id IN ({marks})")
-            args += ids
-
-    # 过一遍归一化：库里存的是 3d，前端/CLI 传 3D 也要能命中
-    tag_names = [tagspec.normalize_name(t) for t in (tag or []) if not t.startswith("kind:")]
-    tag_names = [t for t in tag_names if t]
-    if tag_names:
-        marks = ",".join("?" * len(tag_names))
-        where.append(
-            f"EXISTS (SELECT 1 FROM project_tags pt JOIN tags t ON t.id=pt.tag_id "
-            f"WHERE pt.project_id=p.id AND t.name IN ({marks}))"
-        )
-        args += tag_names
-
-    expired_expr = "(p.status='expired' OR (p.expires_at IS NOT NULL AND p.expires_at<=?))"
-    if status == "online":
-        where.append("p.status='active' AND (p.expires_at IS NULL OR p.expires_at>?)")
-        args.append(now)
-    elif status == "expired":
-        where.append(expired_expr)
-        args.append(now)
-    elif status == "permanent":
-        where.append("p.status='active' AND p.expires_at IS NULL")
-    elif status == "deleted":
-        where.append("p.status='deleted'")
-    else:
-        where.append("p.status<>'deleted'")
-
-    if expiring_hours and expiring_hours > 0:
-        where.append("p.expires_at IS NOT NULL AND p.expires_at <= ? AND p.expires_at > ?")
-        args += [now + int(expiring_hours * 3600_000), now]
-
-    where_sql = " AND ".join(where)
     col = SORT_FIELDS.get(sort, SORT_FIELDS["updated_at"])
     direction = "ASC" if str(order).lower() == "asc" else "DESC"
     limit = max(1, min(int(limit or 50), 500))
     offset = max(0, int(offset or 0))
 
     with db() as conn:
+        where_sql, args = _filter_sql(
+            conn, user, now=now, q=q, agent=agent, tag=tag, kind=kind, status=status,
+            visibility=visibility, collection=collection, expiring_hours=expiring_hours,
+        )
         total = conn.execute(
             f"SELECT COUNT(*) c FROM projects p LEFT JOIN users u ON u.id=p.owner_id WHERE {where_sql}",
             args,
@@ -330,6 +357,192 @@ def stats_trend(days: int = 14, user: dict = Depends(current_user)):
         ).fetchall()
     data = [{"day": r["day"], "count": r["c"]} for r in rows][::-1]
     return {"items": data}
+
+
+class _Sink:
+    """只进不退的写端：zipfile 发现不能 seek 就会改用 data descriptor，边压边吐。"""
+
+    def __init__(self) -> None:
+        self.buf = bytearray()
+        self.pos = 0
+
+    def write(self, b) -> int:
+        self.buf += b
+        self.pos += len(b)
+        return len(b)
+
+    def tell(self) -> int:
+        return self.pos
+
+    def flush(self) -> None:
+        pass
+
+    def pop(self) -> bytes:
+        out = bytes(self.buf)
+        self.buf.clear()
+        return out
+
+
+def _add_to_zip(z: zipfile.ZipFile, p: Path, arc: str, *, stored: bool = False) -> None:
+    zi = zipfile.ZipInfo.from_file(str(p), arc)
+    zi.compress_type = zipfile.ZIP_STORED if stored else zipfile.ZIP_DEFLATED
+    with open(p, "rb") as f, z.open(zi, "w") as w:
+        while True:
+            b = f.read(1 << 20)
+            if not b:
+                break
+            w.write(b)
+
+
+def _iter_pack(rows, origin: str, stamp: str):
+    """边压边吐。每个项目一个文件夹，根上带 manifest.json 与 README.txt。
+
+    外链项目没有文件，不进包，但会在 manifest 的 links 里留一条（别让「下载全部」
+    看起来像丢了几个项目）。
+    """
+    files = [r for r in rows if r["kind"] != "link"]
+    links = [r for r in rows if r["kind"] == "link"]
+    total = sum(int(r["size_bytes"] or 0) for r in files)
+    meta = {
+        "tool": "tmp-preview",
+        "generated_at": time.strftime("%Y-%m-%d %H:%M:%S"),
+        "site": origin,
+        "layout": "dir",
+        "count": len(files),
+        "total_bytes": total,
+        "projects": [
+            {
+                "slug": r["slug"],
+                "title": r["title"],
+                "owner": r["owner_username"] or "",
+                "kind": r["kind"],
+                "visibility": r["visibility"],
+                "expires_at": r["expires_at"],
+                "file_count": r["file_count"],
+                "size_bytes": r["size_bytes"],
+                "allow_download": bool(r["allow_download"]),
+                "url": f"{origin}/v/{r['slug']}",
+            }
+            for r in files
+        ],
+        "links": [
+            {"slug": r["slug"], "title": r["title"], "url": r["link_url"] or ""}
+            for r in links
+        ],
+    }
+    readme = (
+        "tmp-preview 项目打包\r\n"
+        f"生成时间：{meta['generated_at']}\r\n"
+        f"站点：{origin}\r\n"
+        f"项目数：{len(files)}\r\n"
+        "\r\n"
+        "结构：<账号>/<slug>/ 原样导出，静态站解压即用。\r\n"
+        "manifest.json 里是标题、归属、可见性、到期时间与文件清单。\r\n"
+        "外链项目没有文件，只记在 manifest 的 links 里。\r\n"
+    )
+
+    sink = _Sink()
+    # 不用 with：ZipFile 的中央目录是在 __exit__ 里才写的，而这里要边写边吐，
+    # 一进 with 就只能等到退出那一刻才拿到尾巴，前面 yield 出去的都不算完整包。
+    z = zipfile.ZipFile(sink, "w", zipfile.ZIP_DEFLATED, compresslevel=6)
+    z.writestr("manifest.json", json.dumps(meta, ensure_ascii=False, indent=2))
+    z.writestr("README.txt", readme)
+    yield sink.pop()
+
+    for r in files:
+        owner = storage.slugify(r["owner_username"] or "") or "unknown"
+        slug = r["slug"]
+        if r["kind"] == "zip":
+            # 压缩包项目本身就是一份 zip，原样放进去，别再压一遍
+            path = storage.zip_path(slug)
+            if path.exists():
+                _add_to_zip(z, path, f"{owner}/{slug}/{path.name}", stored=True)
+                yield sink.pop()
+            continue
+        base = storage.project_dir(slug)
+        if not base.is_dir():
+            continue
+        for f in sorted(base.rglob("*")):
+            if not f.is_file():
+                continue
+            rel = f.relative_to(base).as_posix()
+            _add_to_zip(z, f, f"{owner}/{slug}/{rel}")
+            yield sink.pop()
+
+    z.close()  # 收尾：写中央目录，最后这一块吐完 zip 才算完整
+    tail = sink.pop()
+    if tail:
+        yield tail
+
+
+@router.get("/projects/download.zip")
+def download_pack(
+    request: Request,
+    slugs: str = "",
+    scope: str = "",
+    q: str = "",
+    agent: str = "",
+    tag: list[str] | None = Query(None),
+    kind: str = "",
+    status: str = "online",
+    visibility: str = "",
+    collection: str = "",
+    expiring_hours: float = 0,
+    user: dict = Depends(current_user),
+):
+    """把项目打成一个 zip 带走。
+
+    和公开的 `/download/<slug>` 是两条不同的通道：
+      - 这条要登录，按「能编辑就能拿走」判权限（管理员可跨成员）；
+      - 不看项目级 allow_download —— 管理员做备份时不该被访客下载开关挡住，
+        成员导出自己的项目同理；
+      - 不写 projects.downloads（那是访客指标），只记一条操作日志；
+      - 服务端边压边发，不在站内留临时包。
+    """
+    wanted = [s.strip() for s in slugs.split(",") if s.strip()]
+    if len(wanted) > 200:
+        raise HTTPException(status_code=400, detail="一次最多打包 200 个项目")
+    if not wanted and scope != "all":
+        raise HTTPException(status_code=400, detail="要么给 slugs，要么 scope=all")
+
+    now = now_ms()
+    with db() as conn:
+        if wanted:
+            marks = ",".join("?" * len(wanted))
+            rows = conn.execute(
+                "SELECT p.*, u.username AS owner_username FROM projects p "
+                f"LEFT JOIN users u ON u.id=p.owner_id WHERE p.slug IN ({marks})",
+                wanted,
+            ).fetchall()
+        else:
+            where_sql, args = _filter_sql(
+                conn, user, now=now, q=q, agent=agent, tag=tag, kind=kind,
+                status=status, visibility=visibility, collection=collection,
+                expiring_hours=expiring_hours,
+            )
+            rows = conn.execute(
+                "SELECT p.*, u.username AS owner_username FROM projects p "
+                f"LEFT JOIN users u ON u.id=p.owner_id WHERE {where_sql} ORDER BY p.id",
+                args,
+            ).fetchall()
+
+    # 传了别人的 slug 就静默跳过，不整包报错（批量里混一个没权限的，其余照下）
+    rows = [r for r in rows if can_edit(user, r)]
+    if not rows:
+        raise HTTPException(status_code=404, detail="没有可打包的项目")
+
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+    log_event("export", user["id"], None,
+              f"{len(rows)} 个项目，{sum(int(r['size_bytes'] or 0) for r in rows)} B")
+    return StreamingResponse(
+        _iter_pack(rows, origin_of(request), stamp),
+        media_type="application/zip",
+        headers={
+            "Content-Disposition": f'attachment; filename="projpack-{stamp}.zip"',
+            "Cache-Control": "no-store",
+            "X-Robots-Tag": "noindex, nofollow",
+        },
+    )
 
 
 @router.get("/projects/{slug}")
