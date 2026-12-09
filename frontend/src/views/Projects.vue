@@ -2,7 +2,7 @@
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { api, qs } from '../api'
 import { confirmAction, store, toast } from '../store'
-import { fmtNum } from '../format'
+import { fmtBytes, fmtNum } from '../format'
 import { rootsOf } from '../collections'
 import Icon from '../components/Icon.vue'
 import StatStrip from '../components/StatStrip.vue'
@@ -372,6 +372,41 @@ async function bulk(action, extra = {}, label = '') {
 
 const VIS_LABEL = { portal: '门户可见', link: '持链接可见', private: '仅自己可见' }
 
+/** 打包下载的地址：选中走 slugs，工具条走 scope=all + 当前筛选，
+ *  这样「下载全部」打包的就是眼前这一屏，不会和列表对不上。 */
+function packHref(scopeAll = false) {
+  const p = new URLSearchParams()
+  if (scopeAll) {
+    p.set('scope', 'all')
+    p.set('status', filters.status)
+    if (filters.q.trim()) p.set('q', filters.q.trim())
+    if (filters.agent) p.set('agent', filters.agent)
+    if (filters.kind) p.set('kind', filters.kind)
+    if (filters.visibility) p.set('visibility', filters.visibility)
+    if (filters.collection) p.set('collection', filters.collection)
+    for (const t of filters.tags || []) p.append('tag', t)
+  } else {
+    p.set('slugs', selected.value.join(','))
+  }
+  return '/api/projects/download.zip?' + p.toString()
+}
+
+/** 交给浏览器原生下载：不占前端内存，大包也能边压边落盘。 */
+function startPack(scopeAll = false) {
+  if (!scopeAll && !selected.value.length) return
+  const n = scopeAll ? data.total : selected.value.length
+  const bytes = scopeAll
+    ? data.stats?.size_bytes || 0
+    : selectedItems.value.reduce((s, i) => s + (i.size_bytes || 0), 0)
+  const a = document.createElement('a')
+  a.href = packHref(scopeAll)
+  a.rel = 'noopener'
+  document.body.appendChild(a)
+  a.click()
+  a.remove()
+  toast(`正在打包 ${n} 个项目（${fmtBytes(bytes)}），浏览器会直接下载`)
+}
+
 function bulkRecommend() {
   const off = allRecommended.value
   bulk(off ? 'unrecommend' : 'recommend', {}, off ? '已取消推荐' : '已设为推荐')
@@ -507,6 +542,14 @@ onBeforeUnmount(() => {
     <a class="btn ghost" :href="exportHref" title="导出为书签 HTML，可被浏览器直接导入" aria-label="导出书签">
       <Icon name="external" :size="16" /> <span class="btxt">导出</span>
     </a>
+    <button
+      class="btn ghost"
+      title="把当前筛选的项目打成一个 zip（每个项目一个文件夹，根上带清单）"
+      aria-label="下载全部"
+      @click="startPack(true)"
+    >
+      <Icon name="download" :size="16" /> <span class="btxt">下载全部</span>
+    </button>
     <button class="btn primary" title="新建项目（上传 HTML / zip）" aria-label="新建项目" @click="uploadOpen = true">
       <Icon name="plus" :size="16" /> <span class="btxt">新建项目</span>
     </button>
@@ -732,6 +775,9 @@ onBeforeUnmount(() => {
     <button class="btn sm" @click="bulk('extend', { hours: 24 })">+24 小时</button>
     <button class="btn sm" @click="bulk('permanent')">设为永久</button>
     <button class="btn sm" @click="bulk('allow_download')">开放下载</button>
+    <button class="btn sm" title="把所选项目打成一个 zip（每个项目一个文件夹，根上带清单）" @click="startPack(false)">
+      打包下载
+    </button>
     <button class="btn sm danger" @click="bulk('delete')">删除</button>
     <button class="btn sm" @click="selected = []">取消</button>
   </div>

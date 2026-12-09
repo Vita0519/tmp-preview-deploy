@@ -23,6 +23,11 @@ const loading = ref(true)
 const busy = ref(false)
 const tagDraft = ref('')
 const showFiles = ref(false)
+
+/** 单项目打包：走登录态导出通道，不受项目级「允许下载」开关限制。 */
+const packHref = computed(
+  () => `/api/projects/download.zip?slugs=${encodeURIComponent(props.slug)}`,
+)
 const customHours = ref('')
 const collections = ref({ items: [] })
 
@@ -637,6 +642,12 @@ onMounted(async () => {
                 <button class="linkbtn" :disabled="busy" @click="toggleDownload">
                   {{ detail.allow_download ? '已开放，点击关闭' : '已关闭，点击开放' }}
                 </button>
+              </dd>
+              <dt>打包</dt>
+              <dd>
+                <a class="linkbtn" :href="packHref" title="按项目导出成 zip，根上带清单；不受上面的下载开关限制">
+                  导出整包（含清单）
+                </a>
               </dd>
             </template>
             <dt>可见性</dt>
