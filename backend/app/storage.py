@@ -11,7 +11,7 @@ from pathlib import Path
 
 from starlette.concurrency import run_in_threadpool
 
-from .config import FILES_DIR, ZIPS_DIR
+from .config import FILES_DIR, TMP_DIR, ZIPS_DIR
 
 mimetypes.add_type("application/wasm", ".wasm")
 mimetypes.add_type("model/gltf-binary", ".glb")
@@ -181,73 +181,167 @@ def decide_entry(names: list[str]) -> tuple[str | None, str | None]:
     return None, f"多文件项目需要根目录有一个 index.html 作为入口{extra}"
 
 
-async def write_uploads(slug: str, uploads) -> tuple[int, int, str | None]:
-    """把上传文件写进临时目录后原子替换；返回 (文件数, 总字节, 入口文件)。
+class UploadTooLarge(Exception):
+    """上传超过单项目上限。在写暂存阶段抛出，现网文件一个字节都没动。"""
 
-    两个要点：
-      1. 临时目录带随机后缀，多个 agent 同时传同一个 slug 也不会互相覆盖文件；
-      2. 替换阶段按 slug 上锁 + 重试，避免 Windows 上 os.replace 撞到占用中的句柄。
+
+def _drop(path: Path) -> None:
+    """删文件或目录，能删多少删多少（删不掉的残留交给启动时的清理）。"""
+    if not path.exists():
+        return
+    if path.is_dir():
+        _rm_tree(path)
+    else:
+        try:
+            _retry_fs(path.unlink)
+        except OSError:
+            pass
+
+
+class Staged:
+    """一次上传的暂存区：先写 `.tmp-*`，大小/入口/数据库全过了才切换现网。
+
+    为什么不能「写完就换、换完再查大小」（原来的 write_uploads）：超限时旧版本已经被
+    os.replace 换走并删掉，接着 413 分支又按 slug 删了一次现网目录 —— 旧版和新本一起没。
+
+    正确顺序（调用方照着写）：
+        staged = Staged(slug)
+        await staged.add_files(files, limit_bytes)     # 只写 .tmp，不碰现网
+        await staged.add_zip(zip_up, limit_bytes)      # 只写 .tmp，与 files 合计上限
+        with tx() as conn:
+            ... 写 projects / 标签 / 分组 ...
+            staged.commit()                            # 库写成了才换文件（旧版留着）
+        staged.finalize()                              # 换成功了才删旧版
+    任何一步抛异常就 `staged.rollback()`：没换的删暂存，换过的把旧版换回来。
     """
-    import asyncio
 
-    # 先按文件名把入口定下来，规则不满足就直接拒绝——此时还没写盘，不用清理残留
-    entry, entry_error = decide_entry([safe_rel(getattr(u, "filename", "") or "") for u in uploads])
-    if entry_error:
-        raise EntryConflict(entry_error)
+    def __init__(self, slug: str):
+        self.slug = slug
+        self.file_count = 0
+        self.total = 0
+        self.entry: str | None = None
+        self.zip_name: str | None = None
+        self._dir_tmp: Path | None = None
+        self._zip_tmp: Path | None = None
+        self._swapped: list[tuple[Path, Path]] = []  # (旧版路径, 现网目标)
+        self._placed: list[Path] = []                 # 换上去的新内容
+        self._done = False
 
-    FILES_DIR.mkdir(parents=True, exist_ok=True)
-    tmp = FILES_DIR / f".tmp-{slug}-{uuid.uuid4().hex[:8]}"
-    tmp.mkdir(parents=True, exist_ok=True)
+    async def add_files(self, uploads, limit_bytes: int) -> tuple[int, int, str | None]:
+        """把文件流写进 `.tmp-<slug>-xxxx`；返回 (文件数, 本批字节, 入口文件)。
 
-    count = 0
-    total = 0
-    names: list[str] = []
-    for up in uploads:
-        rel = safe_rel(getattr(up, "filename", "") or "")
-        if not rel:
-            continue
-        dest = tmp / rel
-        dest.parent.mkdir(parents=True, exist_ok=True)
+        入口规则先判（不合规直接拒，此时还没写盘）；写入循环里逐块累计字节，
+        超过上限立刻抛 UploadTooLarge —— 不等整个请求收完、不碰现网旧版。
+        """
+        # 先按文件名把入口定下来，规则不满足就直接拒绝——此时还没写盘，不用清理残留
+        entry, entry_error = decide_entry([safe_rel(getattr(u, "filename", "") or "") for u in uploads])
+        if entry_error:
+            raise EntryConflict(entry_error)
+
+        FILES_DIR.mkdir(parents=True, exist_ok=True)
+        tmp = FILES_DIR / f".tmp-{self.slug}-{uuid.uuid4().hex[:8]}"
+        tmp.mkdir(parents=True, exist_ok=True)
+        self._dir_tmp = tmp
+
+        count = 0
+        total = 0
+        for up in uploads:
+            rel = safe_rel(getattr(up, "filename", "") or "")
+            if not rel:
+                continue
+            dest = tmp / rel
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            with open(dest, "wb") as fh:
+                while True:
+                    chunk = await up.read(1024 * 512)
+                    if not chunk:
+                        break
+                    if self.total + total + len(chunk) > limit_bytes:
+                        raise UploadTooLarge()
+                    # 同步写盘别顶在事件循环上：大文件上传时其它请求会跟着卡
+                    await run_in_threadpool(fh.write, chunk)
+                    total += len(chunk)
+            count += 1
+        self.file_count = count
+        self.total += total
+        self.entry = entry
+        return count, total, entry
+
+    async def add_zip(self, upload, limit_bytes: int) -> tuple[str, int]:
+        """把 zip 流写进 `ZIPS_DIR/.tmp-<slug>-xxxx.zip`，不直接覆盖现网 zip。"""
+        ZIPS_DIR.mkdir(parents=True, exist_ok=True)
+        tmp = ZIPS_DIR / f".tmp-{self.slug}-{uuid.uuid4().hex[:8]}.zip"
+        self._zip_tmp = tmp
         size = 0
-        with open(dest, "wb") as fh:
+        with open(tmp, "wb") as fh:
             while True:
-                chunk = await up.read(1024 * 512)
+                chunk = await upload.read(1024 * 512)
                 if not chunk:
                     break
-                # 同步写盘别顶在事件循环上：大文件上传时其它请求会跟着卡
+                if self.total + size + len(chunk) > limit_bytes:
+                    raise UploadTooLarge()
                 await run_in_threadpool(fh.write, chunk)
                 size += len(chunk)
-        count += 1
-        total += size
-        names.append(rel)
-    await asyncio.sleep(0)
+        self.zip_name = getattr(upload, "filename", "") or f"{self.slug}.zip"
+        self.total += size
+        return self.zip_name, size
 
-    target = project_dir(slug)
-    with slug_lock(slug):
-        old = FILES_DIR / f".old-{slug}-{uuid.uuid4().hex[:8]}"
+    def _swap(self, tmp: Path, target: Path, base: Path, prefix: str) -> None:
+        if target.exists():
+            old = base / f"{prefix}{self.slug}-{uuid.uuid4().hex[:8]}"
+            _retry_fs(lambda: os.replace(target, old))
+            self._swapped.append((old, target))
+        _retry_fs(lambda: os.replace(tmp, target))
+        self._placed.append(target)
 
-        def swap():
-            if target.exists():
-                os.replace(target, old)
-            os.replace(tmp, target)
+    def commit(self) -> None:
+        """切到现网；旧版只是改名留着，等 finalize() 再删。调用方持有数据库事务。"""
+        if self._done:
+            return
+        with slug_lock(self.slug):
+            if self._dir_tmp is not None:
+                self._swap(self._dir_tmp, project_dir(self.slug), FILES_DIR, ".old-")
+                self._dir_tmp = None
+            if self._zip_tmp is not None:
+                self._swap(self._zip_tmp, zip_path(self.slug), ZIPS_DIR, ".old-")
+                self._zip_tmp = None
 
-        try:
-            _retry_fs(swap)
-        except OSError:
-            _rm_tree(tmp)
-            raise
-        _rm_tree(old)
+    def finalize(self) -> None:
+        """数据库已经提交成功 → 删掉留着的旧版。"""
+        if self._done:
+            return
+        with slug_lock(self.slug):
+            for old, _target in self._swapped:
+                _drop(old)
+            self._swapped.clear()
+            self._placed.clear()
+            self._done = True
 
-    return count, total, entry
-
-
-def save_zip_file(slug: str, src: Path) -> None:
-    ZIPS_DIR.mkdir(parents=True, exist_ok=True)
-    dest = zip_path(slug)
-    tmp = ZIPS_DIR / f".{slug}.zip.tmp.{uuid.uuid4().hex[:6]}"
-    shutil.copyfile(src, tmp)
-    with slug_lock(slug):
-        _retry_fs(lambda: os.replace(tmp, dest))
+    def rollback(self) -> None:
+        """任何一步失败：删暂存；已经换上去的把旧版换回来。"""
+        if self._done:
+            return
+        with slug_lock(self.slug):
+            # 1) 换过的地方：删新换上去的内容，把旧版换回原位
+            for old, target in reversed(self._swapped):
+                _drop(target)
+                try:
+                    _retry_fs(lambda: os.replace(old, target))
+                except OSError:
+                    pass
+            # 2) 没换上去的暂存
+            if self._dir_tmp is not None:
+                _rm_tree(self._dir_tmp)
+            if self._zip_tmp is not None:
+                _drop(self._zip_tmp)
+            # 3) 全新项目（没有旧版）已经换上去的新内容
+            swapped = {target for _old, target in self._swapped}
+            for target in self._placed:
+                if target not in swapped:
+                    _drop(target)
+            self._swapped.clear()
+            self._placed.clear()
+            self._done = True
 
 
 def remove_project_files(slug: str) -> bool:
@@ -300,6 +394,26 @@ def cleanup_stale_tmp(max_age_seconds: int = 3600) -> int:
             if now - p.stat().st_mtime < max_age_seconds:
                 continue
             _rm_tree(p)
+            removed += 1
+        except OSError:
+            continue
+    return removed
+
+
+def cleanup_stale_tempdir(max_age_seconds: int = 3600) -> int:
+    """清掉数据卷临时目录（TMP_DIR）里遗留的 multipart spool / zip / 备份残片。
+
+    正常路径各自会删干净；只有进程崩溃、被杀才会留下，所以按 1 小时宽限期兜底。
+    """
+    removed = 0
+    if not TMP_DIR.exists():
+        return 0
+    now = time.time()
+    for p in TMP_DIR.iterdir():
+        try:
+            if now - p.stat().st_mtime < max_age_seconds:
+                continue
+            _drop(p)
             removed += 1
         except OSError:
             continue

@@ -71,6 +71,15 @@ TTL_BY_VISIBILITY = {
     "private": _float("DEFAULT_TTL_PRIVATE_HOURS", 0),
 }
 MAX_UPLOAD_MB = _int("MAX_UPLOAD_MB", 1024)
+MAX_UPLOAD_BYTES = MAX_UPLOAD_MB * 1024 * 1024
+# 请求体硬上限 = 项目上限 + multipart 边界 / 表单字段的冗余。
+# 超过这个数就在接收过程中直接 413（见 app/limits.py），不等整个 body spool 完再判。
+UPLOAD_BODY_OVERHEAD = 2 * 1024 * 1024
+MAX_BODY_BYTES = MAX_UPLOAD_BYTES + UPLOAD_BODY_OVERHEAD
+
+# 临时目录统一落数据卷：Starlette 解析 multipart 会把整个上传 spool 到 tempfile 默认目录
+# （容器里是 /tmp，在可写层、不是数据卷），zip 上传与备份 / 恢复的 mkdtemp 也走 tempfile。
+TMP_DIR = DATA_DIR / ".tmp"
 
 # 首次启动自动创建的管理员
 ADMIN_USERNAME = _env("ADMIN_USERNAME", "admin")

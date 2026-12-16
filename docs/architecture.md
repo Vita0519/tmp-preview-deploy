@@ -82,9 +82,9 @@ settings(key, value)
 
 ## 上传流程
 
-1. `multipart/form-data` 接收 `files[]`（保留相对路径）或单个 `zip`；
-2. 先写 `data/projects/.tmp-<slug>/`，全部成功后再 `os.replace` 成正式目录（原子替换，避免半成品）；
-3. 计算 `file_count` / `size_bytes` / `entry`，写元数据与标签（同一事务）；
+1. `multipart/form-data` 接收 `files[]`（保留相对路径）或单个 `zip`；请求体在中间件层按 `MAX_UPLOAD_MB + 2MB` 流式封顶，超了不读 body 直接 413；
+2. 先把文件 / zip 写进 `.tmp-<slug>-xxxx` 暂存区，写入循环里逐块累计字节，超过 `MAX_UPLOAD_MB`（files 与 zip 合计）立刻中止 —— 绝不先替换正式目录再判大小；
+3. 计算 `file_count` / `size_bytes` / `entry`，在同一个数据库事务里写元数据与标签；事务里才把暂存 `os.replace` 成正式目录 / zip，旧版先改名留着，`COMMIT` 成功后才删；任何一步失败都回滚并把旧版换回来；
 4. 同名 slug 视为覆盖：保留 `views` 与 `created_at`，`updated_at` 刷新。
 
 ## 前端

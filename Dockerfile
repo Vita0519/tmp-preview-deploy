@@ -16,7 +16,8 @@ FROM python:3.12-slim
 ENV PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \
     PIP_NO_CACHE_DIR=1 \
-    DATA_DIR=/data
+    DATA_DIR=/data \
+    TMPDIR=/data/.tmp
 
 # OCI 标注：镜像里也带上许可与出处（AGPL-3.0 要求保留署名，见 NOTICE）
 LABEL org.opencontainers.image.title="tmp-preview" \
@@ -39,7 +40,8 @@ COPY LICENSE NOTICE VERSION /app/
 # 主题商店的示例插件随镜像分发：装示例插件不依赖外网
 COPY examples /app/examples/
 
-RUN mkdir -p /data/projects /data/zips
+# .tmp 也在数据卷里：multipart spool / zip 上传 / 备份恢复的临时文件不再落容器可写层
+RUN mkdir -p /data/projects /data/zips /data/.tmp
 
 VOLUME ["/data"]
 EXPOSE 8000
