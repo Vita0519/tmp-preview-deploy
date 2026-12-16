@@ -98,6 +98,9 @@ async def sweep_loop(stop: asyncio.Event) -> None:
                 gone = sweep_orphans()
                 if gone:
                     print(f"[orphan] 清理无主目录 {gone} 个", flush=True)
+                stale = storage.cleanup_stale_tmp() + storage.cleanup_stale_tempdir()
+                if stale:
+                    print(f"[orphan] 清理残留临时文件 {stale} 个", flush=True)
                 shares_gone = sweep_shares()
                 if shares_gone:
                     print(f"[share] 清理过期/孤儿分享 {shares_gone} 条", flush=True)

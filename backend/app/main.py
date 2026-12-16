@@ -5,6 +5,7 @@ Copyright (C) 2026 vita0519 · AGPL-3.0-only（见仓库根目录 LICENSE / NOTI
 import asyncio
 import mimetypes
 import re
+import tempfile
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
@@ -14,6 +15,7 @@ from fastapi.staticfiles import StaticFiles
 from . import cleanup, config, storage, tagspec, views, autobackup
 from .db import init_db
 from .gzip import SmartGZipMiddleware
+from .limits import BodyLimitMiddleware
 from .routers import agents, auth, collections, events, projects, public, settings, share, transfer
 from .security import bootstrap_admin
 
@@ -27,18 +29,28 @@ STOP = asyncio.Event()
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    # 临时文件统一落数据卷（multipart spool / zip 上传 / 备份恢复的 mkdtemp）：
+    # 默认 tempfile 目录在容器里是 /tmp（可写层，不是卷），一次大上传就能把容器写满。
+    try:
+        config.TMP_DIR.mkdir(parents=True, exist_ok=True)
+        tempfile.tempdir = str(config.TMP_DIR)
+    except OSError as exc:
+        print(f"[boot] 临时目录不可用 {config.TMP_DIR}: {exc}（回落系统 temp）", flush=True)
     init_db()
     bootstrap_admin()
     stale = storage.cleanup_stale_tmp()
     if stale:
         print(f"[boot] 清理上次残留的临时目录 {stale} 个", flush=True)
+    stale_tmp = storage.cleanup_stale_tempdir()
+    if stale_tmp:
+        print(f"[boot] 清理上次残留的临时文件 {stale_tmp} 个", flush=True)
     stop = asyncio.Event()
     tasks = [
         asyncio.create_task(cleanup.flush_loop(stop)),
         asyncio.create_task(cleanup.sweep_loop(stop)),
         asyncio.create_task(autobackup.loop(stop)),
     ]
-    print(f"[boot] data={config.DATA_DIR} static={config.DIST_DIR}", flush=True)
+    print(f"[boot] data={config.DATA_DIR} static={config.DIST_DIR} tmp={tempfile.gettempdir()}", flush=True)
     try:
         yield
     finally:
@@ -85,6 +97,14 @@ class _HeadNoBody:
 
 
 app.add_middleware(_HeadNoBody)
+
+# 上传请求体硬上限：超限在接收过程中就掐掉（413），不等 Starlette 把整个 multipart 收完
+# 再进 handler 判大小。文案与 handler 里 413 的一致。
+app.add_middleware(
+    BodyLimitMiddleware,
+    max_bytes=config.MAX_BODY_BYTES,
+    detail=f"超过单项目上限 {config.MAX_UPLOAD_MB}MB",
+)
 
 app.include_router(auth.router)
 app.include_router(collections.router)

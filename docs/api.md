@@ -25,7 +25,7 @@
 |---|---|---|---|
 | GET | `/api/projects` | ✍ | 列表。参数：`q`、`agent`、`tag`(可重复)、`kind`、`status`(online/expired/permanent/all)、`visibility`、`collection`(分组 id / `none`)、`expiring_hours`、`sort`、`order`、`limit`、`offset`。返回 `items`、`total`、`stats`、`facets`、`server_now` |
 | GET | `/api/projects/{slug}` | ✍ | 详情：含 `files[]`、`daily_views[]`、`events[]` |
-| POST | `/api/projects` | ✍ | 上传（multipart）：`slug,title,description,tags,hours,forever,expire_action,allow_download,visibility,collection,files[],zip,owner(管理员)`。`hours` 省略时按可见性取默认时长；`allow_download` **默认为关**（静态站默认只预览，传 `1` 才开放）；zip 包项目上传时自动置为开放；外链项目恒为关；`collection` 是分组 id 或 `none` |
+| POST | `/api/projects` | ✍ | 上传（multipart）：`slug,title,description,tags,hours,forever,expire_action,allow_download,visibility,collection,files[],zip,owner(管理员)`。`hours` 省略时按可见性取默认时长；`allow_download` **默认为关**（静态站默认只预览，传 `1` 才开放）；zip 包项目上传时自动置为开放；外链项目恒为关；`collection` 是分组 id 或 `none`。**超出 `MAX_UPLOAD_MB` → 413**：请求体在接收阶段就被流式封顶，写盘逐块累计；失败只清暂存，已有项目的文件与记录原样保留（覆盖更新失败不丢旧版） |
 | POST | `/api/projects/link` | ✍ | 登记外链：`{link_url,title,slug,description,tags,hours,forever,visibility,collection_id}` |
 | PATCH | `/api/projects/{slug}` | ✍ | 改属性：`title,description,tags[],visibility,allow_download,expire_action,hours,permanent,expires_at,slug(改名),revive,collection_id`（`null` / `"none"` = 移出分组）。`allow_download` 只对静态站生效，外链传了也忽略 |
 | DELETE | `/api/projects/{slug}` | ✍ | 删除项目与文件 |

@@ -3,13 +3,11 @@ import json
 import os
 import re
 import sqlite3
-import tempfile
 import time
 import zipfile
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
-from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse, StreamingResponse
 
 from .. import collections as colls, config, defaults, namerule, sharehint, storage, tagspec, views
@@ -581,24 +579,6 @@ def get_project(slug: str, request: Request, user: dict = Depends(current_user))
     return item
 
 
-async def _save_upload(upload, dest: Path) -> int:
-    """把上传流写到磁盘。
-
-    `fh.write()` 是同步的，直接写在 `async def` 里会卡住事件循环——传 1 GB 就是
-    2048 次 512 KB 写盘，期间所有其它请求一起等。写盘丢给线程池。
-    """
-    size = 0
-    dest.parent.mkdir(parents=True, exist_ok=True)
-    with open(dest, "wb") as fh:
-        while True:
-            chunk = await upload.read(1024 * 512)
-            if not chunk:
-                break
-            await run_in_threadpool(fh.write, chunk)
-            size += len(chunk)
-    return size
-
-
 @router.post("/projects")
 async def upload_project(request: Request, user: dict = Depends(current_user)):
     form = await request.form()
@@ -663,32 +643,28 @@ async def upload_project(request: Request, user: dict = Depends(current_user)):
     if dup:
         _raise_title_conflict(dup, title)
 
+    # 只写暂存区并卡大小：超限 / 入口不合规都当场拒，现网旧版一个字节不动。
+    # 以前的顺序是先替换进正式目录、再比大小，超限时旧版本已经被删掉，413 分支又按 slug
+    # 删一次现网目录 —— 旧版和新本一起没。
     kind = "static" if files else "zip"
-    file_count = 0
-    total = 0
-    entry = None
-    if files:
-        try:
-            file_count, total, entry = await storage.write_uploads(slug, files)
-        except storage.EntryConflict as exc:
-            raise HTTPException(status_code=422, detail=str(exc)) from exc
-
-    zip_name = None
-    if zip_up:
-        tmpdir = Path(tempfile.mkdtemp(prefix="pvzip-"))
-        tmp = tmpdir / "upload.zip"
-        try:
-            zsize = await _save_upload(zip_up, tmp)
-            storage.save_zip_file(slug, tmp)
-            zip_name = zip_up.filename or f"{slug}.zip"
-            total += zsize if not files else 0
-        finally:
-            storage.remove_tree(tmpdir)
-
     limit_bytes = config.MAX_UPLOAD_MB * 1024 * 1024
-    if total > limit_bytes:
-        storage.remove_project_files(slug)
+    staged = storage.Staged(slug)
+    zip_name = None
+    try:
+        if files:
+            await staged.add_files(files, limit_bytes)
+        if zip_up:
+            zip_name, _zsize = await staged.add_zip(zip_up, limit_bytes)
+    except storage.UploadTooLarge:
+        staged.rollback()
         raise HTTPException(status_code=413, detail=f"超过单项目上限 {config.MAX_UPLOAD_MB}MB")
+    except storage.EntryConflict as exc:
+        staged.rollback()
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except Exception:
+        staged.rollback()
+        raise
+    file_count, total, entry = staged.file_count, staged.total, staged.entry
 
     t = now_ms()
     if existing:
@@ -721,37 +697,45 @@ async def upload_project(request: Request, user: dict = Depends(current_user)):
             ),
         )
 
-    with tx() as conn:
-        if existing:
-            pid = existing["id"]
-            _overwrite(conn, pid)
-        else:
-            try:
-                cur = conn.execute(
-                    "INSERT INTO projects(slug, title, description, owner_id, kind, entry, file_count, size_bytes, "
-                    "has_zip, zip_name, visibility, allow_download, expire_action, expires_at, status, "
-                    "created_at, updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,'active',?,?)",
-                    (
-                        slug, title, description, owner_id, kind, entry, file_count, total,
-                        1 if zip_up else 0, zip_name, visibility, 1 if allow_download else 0,
-                        expire_action, expires_at, t, t,
-                    ),
-                )
-                pid = cur.lastrowid
-            except sqlite3.IntegrityError:
-                # 两个 agent 同时往同一个 slug 传：都查到「不存在」，抢着 INSERT，输的那个撞唯一索引。
-                # 这不该报 500 —— 别人刚建好，退化成覆盖写就行。
-                hit = conn.execute("SELECT id FROM projects WHERE slug=?", (slug,)).fetchone()
-                if not hit:
-                    raise
-                pid = hit["id"]
+    try:
+        with tx() as conn:
+            if existing:
+                pid = existing["id"]
                 _overwrite(conn, pid)
-        # 分组单独写：没传就不动，传 "none" 就挪出去
-        if collection_id:
-            conn.execute("UPDATE projects SET collection_id=? WHERE id=?", (collection_id, pid))
-        elif collection_in in ("none", "0", "unassigned"):
-            conn.execute("UPDATE projects SET collection_id=NULL WHERE id=?", (pid,))
-        set_tags(conn, pid, tags)
+            else:
+                try:
+                    cur = conn.execute(
+                        "INSERT INTO projects(slug, title, description, owner_id, kind, entry, file_count, size_bytes, "
+                        "has_zip, zip_name, visibility, allow_download, expire_action, expires_at, status, "
+                        "created_at, updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,'active',?,?)",
+                        (
+                            slug, title, description, owner_id, kind, entry, file_count, total,
+                            1 if zip_up else 0, zip_name, visibility, 1 if allow_download else 0,
+                            expire_action, expires_at, t, t,
+                        ),
+                    )
+                    pid = cur.lastrowid
+                except sqlite3.IntegrityError:
+                    # 两个 agent 同时往同一个 slug 传：都查到「不存在」，抢着 INSERT，输的那个撞唯一索引。
+                    # 这不该报 500 —— 别人刚建好，退化成覆盖写就行。
+                    hit = conn.execute("SELECT id FROM projects WHERE slug=?", (slug,)).fetchone()
+                    if not hit:
+                        raise
+                    pid = hit["id"]
+                    _overwrite(conn, pid)
+            # 分组单独写：没传就不动，传 "none" 就挪出去
+            if collection_id:
+                conn.execute("UPDATE projects SET collection_id=? WHERE id=?", (collection_id, pid))
+            elif collection_in in ("none", "0", "unassigned"):
+                conn.execute("UPDATE projects SET collection_id=NULL WHERE id=?", (pid,))
+            set_tags(conn, pid, tags)
+            # 数据库写成了才把暂存换成现网（旧版先留名）；事务 COMMIT 成功后再 finalize 删旧版。
+            # 这里或 COMMIT 抛错 → 库回滚 + staged.rollback() 把旧版换回来。
+            staged.commit()
+    except Exception:
+        staged.rollback()
+        raise
+    staged.finalize()
 
     log_event("upload" if not existing else "replace", user["id"], pid, f"{slug} {file_count} files")
     # 页面里调了 /api/share 才需要在控制台摆分享入口；扫到就打标，扫不到不动
