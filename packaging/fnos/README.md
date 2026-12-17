@@ -39,6 +39,10 @@ py packaging/fnos/verify/test_lifecycle.py   # 行为：假 docker + 假 ss 跑�
 
 ## 构建
 
+> **发版前先改 `template/manifest` 的 `changelog` 行**：飞牛应用中心展示的「更新说明」读的就是这个字段。
+> `scripts/sync_version.py` 只改 `version`，不会碰它——3.7.1～3.7.4 连发了四个版本，changelog 一直停在 3.7.0 的 Umami 那条。
+> 顺手在 `scripts/release_xxx.py` 发版前 grep 一下这一行，确认写的是本版内容。
+
 ```bash
 # 1. 前端产物（容器内不再装 Node，直接复制 dist）
 cd frontend && npm run build && cd ..
