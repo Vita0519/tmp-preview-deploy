@@ -21,6 +21,7 @@ import argparse
 import re
 import sys
 import time
+import urllib.request
 import uuid
 from pathlib import Path
 
@@ -90,6 +91,22 @@ def main() -> int:
         check("iframe src = /p/<slug>/", code == 200 and isrc == f"/p/{slug}/", f"code={code} src={isrc!r}")
         check("iframe 地址不含 index.html", "index.html" not in isrc, isrc)
         check("新窗口按钮也用目录地址", f"window.open('/p/{slug}/'" in shell, "未找到 window.open")
+
+        code, hdrs, _ = admin.fetch_bytes(f"/v/{slug}/")
+        check("/v/<slug>/ 302 到 /v/<slug>", code == 302 and hdrs.get("location") == f"/v/{slug}",
+              f"{code} {hdrs.get('location')}")
+        check("/v/ 跳转带 no-store", "no-store" in (hdrs.get("cache-control") or ""), hdrs.get("cache-control"))
+        code, hdrs, _ = admin.fetch_bytes(f"/v/{slug}/?x=1&y=2")
+        check("/v/ 跳转保留 query", code == 302 and hdrs.get("location") == f"/v/{slug}?x=1&y=2",
+              hdrs.get("location"))
+        with admin.opener.open(urllib.request.Request(
+                f"{admin.base}/v/{slug}/", headers={"Accept": "text/html"}), timeout=30) as r:
+            final_url = r.geturl()
+            final_body = r.read().decode("utf-8", "replace")
+        check("/v/<slug>/ 跟跳后是预览外壳，不是控制台 SPA",
+              final_url == f"{admin.base}/v/{slug}" and f'src="/p/{slug}/"' in final_body
+              and "pv-first-bg" not in final_body,
+              f"url={final_url}")
 
         print("\n[3] /p/<slug>/about → 302 /p/<slug>/about/")
         code, hdrs, _ = admin.fetch_bytes(f"/p/{slug}/about")
