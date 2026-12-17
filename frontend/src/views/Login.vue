@@ -73,6 +73,8 @@ onMounted(() => pwInput.value?.focus())
         </button>
       </form>
 
+      <div v-if="store.version" class="ver">当前版本 v{{ store.version }}</div>
+
       <!-- AGPL-3.0 §7(b) 附加条款要求的署名，别删 -->
       <a
         class="credit"
