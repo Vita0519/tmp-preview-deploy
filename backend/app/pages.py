@@ -1,6 +1,7 @@
 """服务端渲染的轻页面：访客预览外壳 / 门户 / 错误页（无框架，首屏快）。"""
 import json
 from html import escape
+from urllib.parse import quote
 
 from . import analytics, beian, branding, config, tagspec, theme
 
@@ -186,9 +187,15 @@ def preview_page(
     kind = p["kind"]
     allow_dl = bool(p["allow_download"])
     expires = p["expires_at"] or 0
-    # 入口不一定是 index.html：单文件项目上传时就把那个文件名当 entry
+    # 入口不一定是 index.html：单文件项目上传时就把那个文件名当 entry。
+    # 默认走目录地址 `/p/<slug>/`（不再把 index.html 写进 iframe / 新窗口地址）：
+    # 相对路径按目录解析，少一层文件名。只有入口在子目录（单文件传了 dir/x.html）
+    # 时才直接指向那个文件，否则目录地址的资源基准不对。
     entry = (p.get("entry") or "").strip()
-    raw = f"/p/{p['slug']}/{entry}" if entry else f"/p/{p['slug']}/"
+    if entry and "/" in entry:
+        raw = f"/p/{p['slug']}/{quote(entry, safe='/')}"
+    else:
+        raw = f"/p/{p['slug']}/"
     size = _human(p["size_bytes"])
     expired = bool(p["expired"])
     missing_entry = kind == "static" and not entry

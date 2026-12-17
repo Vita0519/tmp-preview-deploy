@@ -73,7 +73,7 @@ def main() -> int:
     check("entry 就是 report.html", d.get("entry") == "report.html", d.get("entry"))
     code, loc, body = admin.fetch(f"/v/{slug}")
     check("/v/ 200", code == 200, f"{code} {loc}")
-    check("iframe 指向 report.html", f'src="/p/{slug}/report.html"' in body, body[:200])
+    check("iframe 指向规范目录地址（不再带 report.html）", f'src="/p/{slug}/"' in body, body[:200])
     code, loc, _ = admin.fetch(f"/p/{slug}/")
     check("/p/ 根路径 200", code == 200, f"{code} {loc}")
     code, _, body = admin.fetch(f"/p/{slug}/")

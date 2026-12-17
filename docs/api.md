@@ -340,7 +340,8 @@ Chrome、Edge、Firefox、Safari 导出的书签都是同一种 Netscape HTML，
 | GET | `/api/meta` | 🟢 | 站点标题 / 在线项目数 / `theme` 色板 / `site_icon` / `tags` 标签规则 / `title_rule` 项目名规则 / `project` 署名信息（SPA 启动用） |
 | GET | `/api/public/p/{slug}` | 🟢 | 项目公开信息 + `server_now` |
 | GET | `/v/{slug}` | 🟢 | 预览外壳（倒计时、下载、复制链接）；外链项目 **记一次访问后 302 直达目标站**，失效/无权访问 **302 回 `/?gone=1`** |
-| GET | `/p/{slug}/{path}` | 🟢 | 项目文件；无扩展名补 `index.html`；SPA 回退到 `entry` |
+| GET | `/p/{slug}` | 🟢 | **302 → `/p/{slug}/`**（保留 query、`Cache-Control: no-store`）：项目页的规范根地址是带斜杠的目录形式。静态项目的入口在子目录（单文件传了 `dir/x.html`）时直接 302 → `/p/{slug}/<entry>` |
+| GET | `/p/{slug}/{path}` | 🟢 | 项目文件；无扩展名补 `index.html`（`/p/{slug}/about` 先 302 → `/p/{slug}/about/`，带斜杠的目录地址再用目录 index 响应）；仍无 → 回退到 `entry`（SPA 兜底，不跳转） |
 | GET | `/download/{slug}` | 🟢 | zip 下载（静态站需项目开启 `allow_download`，zip 包项目上传时已自动开启）；外链项目没有文件，302 到目标站；失效同样 302 回门户 |
 | GET | `/download/{slug}/{rel}` | 🟢 | **单个文件**下载（文件名取原名，中文名走 RFC 5987）；`allow_download=0` → 403；非静态项目（zip 包）自动回落到整包下载；`../` 越界一律 404 |
 | GET | `/` | 🟢/👤 | 门户列表（`PUBLIC_PORTAL=1` 或已登录） |
@@ -365,6 +366,7 @@ Chrome、Edge、Firefox、Safari 导出的书签都是同一种 Netscape HTML，
 
 - 项目不存在 / 已删除 / 已过期 / 无权访问 → `302 /?gone=1`。门户本身若需要登录，会继续 302 到 `/admin/login`，因此**不会通过 URL 泄露项目是否存在**。
 - `/p/{slug}/{path}` 在 iframe 里被引用时（`Accept: text/html`）→ 返回一张只做一件事的失效页：`window.top.location.replace()` + `<meta refresh>`，把**顶层**窗口带走，不在 iframe 里显示 404。
+- **相对路径按地址栏 URL 的目录部分解析**：裸 `/p/{slug}` 没有尾斜杠时，页面里的 `assets/a.js`、`works/x.html`、`fetch('data.json')` 会被算到 `/p/` 下而 404，所以 `/p/{slug}` 一律 302 到 `/p/{slug}/`（不直接出页面）；子目录 `/p/{slug}/about` 命中 `about/index.html` 时同样先 302 到 `/p/{slug}/about/`。预览外壳 `/v/{slug}` 的 iframe 与「新窗口打开」给的也是 `/p/{slug}/`（入口在子目录才指向 `/p/{slug}/<entry>`），不再拼 `index.html`。
 - 子资源请求（css/js/png，`Accept` 不含 `text/html`）→ 静默 `404`，避免图片被跳成一张 HTML 页。
 - `kind=link` 的项目：`/v/{slug}`、`/p/{slug}/` 都直接 `302` 到 `link_url`，**并在 `302` 之前记一次访问**（`Accept: text/html` 的 GET 才算），所以门户卡片、复制按钮给的都是本站短链 `/v/{slug}`——转发出去照样统计得到。
 
@@ -372,7 +374,7 @@ Chrome、Edge、Firefox、Safari 导出的书签都是同一种 Netscape HTML，
 
 | 上传内容 | 入口 `entry` | 结果 |
 |---|---|---|
-| 只有 1 个文件（任意名字、任意类型） | 该文件 | `/v/` 的 iframe 直接指向它 |
+| 只有 1 个文件（任意名字、任意类型） | 该文件 | `/v/` 的 iframe 指向 `/p/<slug>/`（实际返回该文件），相对资源基准是目录 |
 | 多个文件 + 根目录 `index.html`/`index.htm` | `index.html` | 正常 |
 | 多个文件 + 没有 `index.html` | — | **422**，提示改名、拆单文件或改用 zip 上传 |
 

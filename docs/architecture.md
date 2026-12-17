@@ -62,7 +62,8 @@ settings(key, value)
 
 | 路径 | 行为 |
 |---|---|
-| `GET /p/<slug>/<path>` | 命中文件 → `FileResponse`；无扩展名 → 补 `index.html`；仍无 → 回退项目 `entry`（SPA 兜底）；路径越界 → 404 |
+| `GET /p/<slug>` | 静态项目 **302 → `/p/<slug>/`**（保留 query、`no-store`）；入口在子目录（单文件 `dir/x.html`）时 302 → `/p/<slug>/<entry>`。相对路径按 URL 目录解析，裸根地址不直接出页面；外链仍 302 到 `link_url` |
+| `GET /p/<slug>/<path>` | 命中文件 → `FileResponse`；无扩展名 → 补 `index.html`（`/p/<slug>/about` 先 302 → `/p/<slug>/about/`）；仍无 → 回退项目 `entry`（SPA 兜底，不跳转）；路径越界 → 404 |
 | 缓存头 | 入口文档 `no-store`；静态子资源 `public, max-age=300`；均带 `ETag`，命中 `If-None-Match` 返回 304 |
 | 页面缓存头 | **分三档**：① 匿名且无查询参数的门户 = `public, max-age=0, s-maxage=60, stale-if-error=600`（浏览器仍然每次校验、靠 ETag 拿 304，只有共享缓存/CF 边缘挡 60 秒；`stale-if-error` 让源站宕机时边缘继续发旧页而不是 502）；② 登录态门户 = `private, max-age=0`（页面里有「新建项目」这类因人而异的按钮，边缘绝不许缓存）；③ 预览页 `/v/<slug>` 与带查询参数的筛选结果 = `no-cache`（预览页可能是私有项目的壳子，按 URL 缓存会泄露标题与存在性）。都没有 `no-store`：我们本来就不落盘，`no-store` 只会让中间层连校验都省掉 |
 | 门户 ETag | 门户（仅「匿名 + 无查询参数」这一档，也就是走整页缓存的那一档）按**最终 HTML**算 `W/"<sha1 前 20 位>"`，`If-None-Match` 命中直接 304；登录态与筛选结果因人/因参数而异，不发 ETag。用 HTML 哈希而不是数据指纹，是因为指纹漏掉「打标签、标签改名、成员改显示名」这些不动 `projects.updated_at` 的改动，会出现「页面变了却回 304」。为了让哈希稳定，渲染用的时间戳按 5 分钟取整（卡片倒计时与进度条前端每秒自己重算） |
