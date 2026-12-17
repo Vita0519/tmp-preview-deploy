@@ -5,6 +5,7 @@ import os
 import time
 from html import escape
 from pathlib import Path
+from urllib.parse import quote
 
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.concurrency import run_in_threadpool
@@ -335,7 +336,20 @@ def public_info(slug: str, request: Request):
     return data
 
 
-def _serve_file(slug: str, rel: str, request: Request):
+def _p_redirect(slug: str, tail: str, request: Request) -> RedirectResponse:
+    """302 到 `/p/<slug>/` 的规范地址：保留 query、禁止缓存跳转。
+
+    相对路径按地址栏 URL 的目录部分解析：`/p/<slug>` 没有尾斜杠时，页面里的
+    `assets/app.js`、`works/x.html`、`fetch('data.json')` 会被算到 `/p/` 下面 404。
+    跳转目标受覆盖更新（入口名会变）和到期/可见性影响，所以用 302 + no-store，
+    不能用 301 让浏览器或边缘永久记住。
+    """
+    q = request.url.query
+    loc = f"/p/{slug}/{tail}" + (f"?{q}" if q else "")
+    return RedirectResponse(loc, status_code=302, headers={"Cache-Control": "no-store", **NOINDEX})
+
+
+def _serve_file(slug: str, rel: str, request: Request, no_slash: bool = False):
     row = _load(slug)
     user = resolve_user(request)
     visible, expired = _public_state(row, user)
@@ -344,10 +358,20 @@ def _serve_file(slug: str, rel: str, request: Request):
     if row["kind"] == "link" and row["link_url"]:
         return RedirectResponse(row["link_url"], status_code=302)
 
+    had_slash = str(rel).endswith("/")
     rel = storage.safe_rel(rel)
-    root_request = rel in ("", "/")
+    root_request = rel == ""
     if root_request:
-        rel = row["entry"] or "index.html"
+        entry = (row["entry"] or "").strip()
+        if row["kind"] == "static":
+            # 根路径先归一到目录地址（`/p/<slug>/`）；裸 `/p/<slug>` 直接 200 出页面时
+            # 相对资源会被算到 `/p/` 下。入口在子目录（单文件传了 `dir/x.html`）时目录
+            # 地址的基准也不对，直接跳到那个文件本身。
+            if entry and "/" in entry:
+                return _p_redirect(slug, quote(entry, safe="/"), request)
+            if no_slash:
+                return _p_redirect(slug, "", request)
+        rel = entry or "index.html"
 
     target = storage.resolve_in_project(slug, rel)
     if target is None:
@@ -356,11 +380,15 @@ def _serve_file(slug: str, rel: str, request: Request):
     if not target.is_file():
         # 目录 / 无扩展名 → 试 index.html；再退化到入口文件（SPA）
         if not os.path.splitext(rel)[1]:
-            for cand in (f"{rel.rstrip('/')}/index.html", row["entry"], "index.html"):
+            idx_cand = f"{rel.rstrip('/')}/index.html"
+            for cand in (idx_cand, row["entry"], "index.html"):
                 if not cand:
                     continue
                 probe = storage.resolve_in_project(slug, cand)
                 if probe and probe.is_file():
+                    if cand == idx_cand and not had_slash:
+                        # `/p/<slug>/about` → `/p/<slug>/about/`，同样是为了相对路径基准
+                        return _p_redirect(slug, f"{quote(rel.rstrip('/'), safe='/')}/", request)
                     target = probe
                     break
         # 根路径但项目里只有一个 html（没叫 index.html）→ 就拿它当入口，别让整站打不开
@@ -397,7 +425,7 @@ def _serve_file(slug: str, rel: str, request: Request):
 
 @router.api_route("/p/{slug}", methods=["GET", "HEAD"])
 def serve_root(slug: str, request: Request):
-    return _serve_file(slug, "", request)
+    return _serve_file(slug, "", request, no_slash=True)
 
 
 @router.api_route("/p/{slug}/{file_path:path}", methods=["GET", "HEAD"])
