@@ -12,4 +12,4 @@ desktop_uidir         = ui
 desktop_applaunchname = top.allfather.preview.App
 service_port          = 519
 checkport             = false
-changelog             = 新增 Umami 访问统计：设置里填脚本地址与 Website ID 就能统计门户和预览页的访问量、来源与设备，带独立开关、默认关闭，脚本在页面加载完成后才异步插入，不影响首屏；顺带带上 3.6.1 的两处改动——门户与预览页的品牌标记可点击跳转 GitHub 仓库，项目标签条不再截断、多了横向滚动
+changelog             = 修复覆盖上传超过单项目上限时旧版本被一并删除的问题：文件与 zip 先写暂存区并逐块卡上限，超限或失败只清暂存、旧版原样保留；超限请求在接收阶段即返回 413；临时文件改落数据卷 data/.tmp。另含 3.7.2/3.7.3 的下载开关收口、项目打包下载、门户边缘缓存
