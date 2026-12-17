@@ -340,6 +340,7 @@ Chrome、Edge、Firefox、Safari 导出的书签都是同一种 Netscape HTML，
 | GET | `/api/meta` | 🟢 | 站点标题 / 在线项目数 / `theme` 色板 / `site_icon` / `tags` 标签规则 / `title_rule` 项目名规则 / `project` 署名信息（SPA 启动用） |
 | GET | `/api/public/p/{slug}` | 🟢 | 项目公开信息 + `server_now` |
 | GET | `/v/{slug}` | 🟢 | 预览外壳（倒计时、下载、复制链接）；外链项目 **记一次访问后 302 直达目标站**，失效/无权访问 **302 回 `/?gone=1`** |
+| GET | `/v/{slug}/` | 🟢 | **302 → `/v/{slug}`**（保留 query、`no-store`）；带尾斜杠的带壳地址归一到无斜杠规范地址，不补这条会掉进控制台 SPA |
 | GET | `/p/{slug}` | 🟢 | **302 → `/p/{slug}/`**（保留 query、`Cache-Control: no-store`）：项目页的规范根地址是带斜杠的目录形式。静态项目的入口在子目录（单文件传了 `dir/x.html`）时直接 302 → `/p/{slug}/<entry>` |
 | GET | `/p/{slug}/{path}` | 🟢 | 项目文件；无扩展名补 `index.html`（`/p/{slug}/about` 先 302 → `/p/{slug}/about/`，带斜杠的目录地址再用目录 index 响应）；仍无 → 回退到 `entry`（SPA 兜底，不跳转） |
 | GET | `/download/{slug}` | 🟢 | zip 下载（静态站需项目开启 `allow_download`，zip 包项目上传时已自动开启）；外链项目没有文件，302 到目标站；失效同样 302 回门户 |

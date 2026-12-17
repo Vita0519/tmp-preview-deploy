@@ -518,6 +518,19 @@ def preview(slug: str, request: Request):
     )
 
 
+@router.api_route("/v/{slug}/", methods=["GET", "HEAD"])
+def preview_slash(slug: str, request: Request):
+    """带尾斜杠的 `/v/<slug>/` 归一到 `/v/<slug>`，与 `/p/<slug>` 的目录规范对称。
+
+    不补这条路由时 `/v/<slug>/` 会掉进前端 SPA 兜底（`/{full_path:path}`）——
+    同一个项目，`/v/<slug>` 打开预览外壳、加个斜杠却进了控制台。
+    302 而不是 301/308：外壳内容受可见性、到期、改名影响，不能被浏览器或边缘记死。
+    """
+    q = request.url.query
+    loc = f"/v/{slug}" + (f"?{q}" if q else "")
+    return RedirectResponse(loc, status_code=302, headers={"Cache-Control": "no-store", **NOINDEX})
+
+
 @router.api_route("/", methods=["GET", "HEAD"])
 def home(request: Request):
     """v2.6.0：根路径默认就是访客门户；ROOT_PAGE=admin 时保持老习惯进后台。"""

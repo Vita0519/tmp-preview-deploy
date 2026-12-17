@@ -71,6 +71,7 @@ settings(key, value)
 | 计数 | 只有「入口文档 + `Accept: text/html` + GET」才 +1，子资源、SPA 内部跳转与 HEAD 都不重复计 |
 | `GET /download/<slug>` | 有预置 zip 直接发；没有则按需打包（`ZIP_DEFLATED`，保留 mtime）并缓存到 `/data/zips`；项目失效则 302 回门户 |
 | `GET /v/<slug>` | 可见且未到期 → 预览外壳；外链 → 302 到 `link_url`；失效/无权/无入口 → 302 `/?gone=1` |
+| `GET /v/<slug>/` | **302 → `/v/<slug>`**（保留 query、`no-store`）；带斜杠的带壳地址归一到无斜杠规范地址，否则会落到 SPA 兜底成控制台 |
 
 ## 到期处理
 
