@@ -9,6 +9,11 @@ services:
     image: crpi-27a0zrsrqt4nsutn.cn-shanghai.personal.cr.aliyuncs.com/vita0519/tmp_preview:${IMAGE_TAG:-3.7.5}
     container_name: tmp-preview-fnos
     restart: unless-stopped
+    # 复用 Docker 内置 bridge，不新建项目专属网络：本应用只有一个容器，没有容器间
+    # 通信需求，只需要把端口映射到宿主机。compose 默认会给每个 project 建一个
+    # `<project>_default` bridge，多占一个网段，飞牛应用审核明确要求复用
+    # `trim-default` 或内置 `bridge`（除非能证明默认网络都不满足需求）。
+    network_mode: bridge
     ports:
       # 宿主机端口由安装向导 / 应用设置里的「服务端口」决定（compose 变量替换）。
       # 没配过就退回 519，保证老用户升级后端口不变。
