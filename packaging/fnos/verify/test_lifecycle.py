@@ -19,6 +19,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]  # verify -> fnos -> packaging -> 仓库根
 CMD = ROOT / 'packaging' / 'fnos' / 'template' / 'cmd'
+VER = (ROOT / 'VERSION').read_text(encoding='utf-8').strip()
 BASH = shutil.which('bash') or 'bash'
 
 ok = 0
@@ -161,7 +162,7 @@ check('删镜像退出码 0', r.returncode == 0, r.stderr[:200])
 called = log.read_text()
 check('调用了 docker rmi', 'docker rmi ' in called, called[:300])
 check('镜像名剥掉了 ${IMAGE_TAG:-…} 变量',
-      'docker rmi crpi-27a0zrsrqt4nsutn.cn-shanghai.personal.cr.aliyuncs.com/vita0519/tmp_preview:3.5.0' in called,
+      f'docker rmi crpi-27a0zrsrqt4nsutn.cn-shanghai.personal.cr.aliyuncs.com/vita0519/tmp_preview:{VER}' in called,
       called[:400])
 check('镜像名里没有残留的 ${ 或 }', '${' not in called.split('docker rmi')[-1].split('\n')[0])
 

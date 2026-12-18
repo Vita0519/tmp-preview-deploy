@@ -114,6 +114,10 @@ check('manifest checkport = false', re.search(r'^checkport\s*=\s*false\s*$', man
 compose = read(TPL / 'app' / 'docker' / 'docker-compose.yaml')
 check('compose 用 ${TP_SERVICE_PORT:-519} 映射', '"${TP_SERVICE_PORT:-519}:8000"' in compose, compose[:0])
 check('compose 不再出现硬编码 519:8000', '"519:8000"' not in compose)
+check('compose 复用内置 bridge、不新建自定义网络',
+      re.search(r'^\s*network_mode:\s*bridge\s*$', compose, re.M) is not None
+      and re.search(r'^\s*networks:\s*$', compose, re.M) is None,
+      compose[:0])
 
 uicfg = read(TPL / 'app' / 'ui' / 'config')
 ui = json.loads(uicfg)

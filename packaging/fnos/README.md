@@ -109,6 +109,8 @@ watchtower 看门狗、预拉新镜像（`docker compose pull`，拉不动不阻
 
 ## 运行方式
 
+- 网络：`network_mode: bridge` 复用 Docker 内置 bridge，不新建 project 专属 bridge 网段
+  （飞牛应用审核要求复用 `trim-default` 或内置 `bridge`；本应用单容器，没有容器间通信需求）。
 - 端口：宿主机端口由安装向导 / 「应用设置 → 运行设置」决定（字段 `TP_SERVICE_PORT`），
   默认 `519` → 容器 `8000`。**manifest 里的 `service_port` 仍是 519**：老用户升级后端口不变。
 - `checkport = false`：系统自带的端口检查只认 `service_port` 这个固定值，用户改成 8519
