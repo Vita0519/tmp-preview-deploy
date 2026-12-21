@@ -23,8 +23,19 @@ say() {
     echo "TRIM_PKGVAR=${TRIM_PKGVAR}"
     echo "TRIM_APPDEST=${TRIM_APPDEST}"
     echo "TP_SERVICE_PORT=${TP_SERVICE_PORT}"
+    echo "TP_BIND_IP=${TP_BIND_IP}"
     echo "whoami=$(id -un 2>/dev/null)"
 } >> "$LOG" 2>/dev/null
+
+# ---- 监听地址 ----
+# 默认只监听 IPv4（0.0.0.0），不监听 IPv6：NAS 有公网 IPv6 时，不指定 host_ip 的
+# Docker 端口映射会同时绑 [::]，等于把服务直接暴露到公网。用户主动选了 [::] 才开 IPv6。
+BIND="${TP_BIND_IP:-0.0.0.0}"
+if [ "$BIND" = "[::]" ]; then
+    log "[i] 监听地址：IPv4 + IPv6（[::]），已由用户主动开启。若 NAS 有公网 IPv6，请确认防火墙已限制访问。"
+else
+    log "[i] 监听地址：仅 IPv4（0.0.0.0），不监听 IPv6。"
+fi
 
 if [ -n "${TRIM_PKGVAR}" ]; then
     mkdir -p "${TRIM_PKGVAR}/data/projects" "${TRIM_PKGVAR}/data/zips" >> "$LOG" 2>&1

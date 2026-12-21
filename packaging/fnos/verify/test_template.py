@@ -112,8 +112,27 @@ check('manifest service_port = 519', re.search(r'^service_port\s*=\s*519\s*$', m
 check('manifest checkport = false', re.search(r'^checkport\s*=\s*false\s*$', manifest, re.M) is not None)
 
 compose = read(TPL / 'app' / 'docker' / 'docker-compose.yaml')
-check('compose 用 ${TP_SERVICE_PORT:-519} 映射', '"${TP_SERVICE_PORT:-519}:8000"' in compose, compose[:0])
+check('compose 端口映射带 TP_BIND_IP 且默认 0.0.0.0（只绑 IPv4）',
+      '"${TP_BIND_IP:-0.0.0.0}:${TP_SERVICE_PORT:-519}:8000"' in compose, compose[:0])
 check('compose 不再出现硬编码 519:8000', '"519:8000"' not in compose)
+check('compose 不写死 host_ip、默认不监听 IPv6（不能出现 [::] 字面量）',
+      '[::]:' not in compose.split('ports:')[1].split('environment:')[0], compose[:0])
+
+# 监听地址选项：默认 0.0.0.0，[::] 必须由用户主动选，且文案要带风险提示
+for name in ('install', 'config'):
+    bind_items = [it for step in WIZ.get(name, []) for it in step.get('items', [])
+                  if it.get('field') == 'TP_BIND_IP']
+    check(f'wizard/{name} 有 TP_BIND_IP 字段', len(bind_items) == 1, str(bind_items))
+    if bind_items:
+        bi = bind_items[0]
+        vals = [o.get('value') for o in bi.get('options', [])]
+        labels = ' '.join(o.get('label', '') for o in bi.get('options', []))
+        check(f'wizard/{name} 的 TP_BIND_IP 默认 "0.0.0.0"（IPv6 默认关）',
+              bi.get('initValue') == '0.0.0.0' and bi.get('type') == 'radio', str(bi.get('initValue')))
+        check(f'wizard/{name} 的 TP_BIND_IP 选项含 0.0.0.0 与 [::]',
+              set(vals) == {'0.0.0.0', '[::]'}, str(vals))
+        check(f'wizard/{name} 的 TP_BIND_IP 文案有 IPv6 风险提示',
+              '高风险' in labels and '公网' in labels and '默认' in labels, labels[:120])
 check('compose 复用内置 bridge、不新建自定义网络',
       re.search(r'^\s*network_mode:\s*bridge\s*$', compose, re.M) is not None
       and re.search(r'^\s*networks:\s*$', compose, re.M) is None,
@@ -131,6 +150,8 @@ check('ui/config 的入口 key 与 desktop_applaunchname 一致',
 for f in ('install_init', 'install_callback', 'config_callback'):
     s = read(TPL / 'cmd' / f)
     check(f'{f} 读 TP_SERVICE_PORT', 'TP_SERVICE_PORT' in s)
+check('install_init 记录监听地址且默认回落 0.0.0.0',
+      '${TP_BIND_IP:-0.0.0.0}' in read(TPL / 'cmd' / 'install_init'))
 
 # --------------------------------------------------------------------------
 print('\n=== 3. 卸载逻辑 ===')

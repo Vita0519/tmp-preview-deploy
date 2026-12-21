@@ -12,4 +12,4 @@ desktop_uidir         = ui
 desktop_applaunchname = top.allfather.preview.App
 service_port          = 519
 checkport             = false
-changelog             = 修复带尾斜杠的预览外壳地址 /v/<slug>/ 302 到 /v/<slug>（不再掉进控制台）；登录页显示当前系统版本号；飞牛应用包复用 Docker 内置 bridge，不再新建自定义网络
+changelog             = 默认关闭公网 IPv6 监听（只绑定 IPv4 0.0.0.0）；需要时可在安装向导 / 运行设置里主动开启 IPv6 并提示风险；修复带尾斜杠的预览外壳地址 /v/<slug>/ 302 到 /v/<slug>（不再掉进控制台）；登录页显示当前系统版本号；飞牛应用包复用 Docker 内置 bridge，不再新建自定义网络
