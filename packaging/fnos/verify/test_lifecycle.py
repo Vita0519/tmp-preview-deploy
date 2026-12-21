@@ -62,6 +62,7 @@ case "$sub" in
   stop|rm|rmi|pull) exit 0 ;;
   compose)
       # compose 后面跟的参数原样进日志，测试断言用
+      echo "compose-env TP_BIND_IP=${TP_BIND_IP:-<unset>} TP_SERVICE_PORT=${TP_SERVICE_PORT:-<unset>}" >> "$FAKE_LOG"
       exit 0
       ;;
   *) exit 0 ;;
@@ -200,15 +201,32 @@ uicfg = apps / 'ui' / 'config'
 uicfg.parent.mkdir(parents=True, exist_ok=True)
 shutil.copy(ROOT / 'packaging' / 'fnos' / 'template' / 'app' / 'ui' / 'config', uicfg)
 r = run(CMD / 'config_callback', env, TRIM_PKGVAR=pkgvar, TP_SERVICE_PORT='8519',
-        TRIM_APPDEST=apps, TRIM_TEMP_LOGFILE=tlog)
+        TP_BIND_IP='[::]', TRIM_APPDEST=apps, TRIM_TEMP_LOGFILE=tlog)
 called = log.read_text()
 check('正常改端口退出码 0', r.returncode == 0, r.stderr[:300])
 check('用 -p tmp-preview 而不是另起一个 project', '-p tmp-preview' in called, called[:400])
 check('执行了 --force-recreate', '--force-recreate' in called, called[:400])
 check('先停了自己的容器', 'docker stop' in called, called[:400])
+check('重建时 TP_BIND_IP 透传给 compose（用户选的 [::] 不被丢）',
+      'compose-env TP_BIND_IP=[::]' in called, called[:400])
 check('ui/config 的占位符换成了 8519', '"port": "8519"' in uicfg.read_text(encoding='utf-8'),
       uicfg.read_text(encoding='utf-8')[:200])
 check('提示语不再说「重启一次就刷新」', '重启一次本应用即可刷新' not in tlog.read_text(encoding='utf-8'))
+
+# 老用户升级后没有 TP_BIND_IP 字段时，compose 变量回落 0.0.0.0（IPv6 默认关），
+# 且脚本本身不依赖该变量就能完成重建
+print('\n=== G2. config_callback：不带 TP_BIND_IP（老用户升级） ===')
+tlog.write_text('', encoding='utf-8')
+env, log = make_env(tmp, busy_ports='')
+r = run(CMD / 'config_callback', env, TRIM_PKGVAR=pkgvar, TP_SERVICE_PORT='8519',
+        TRIM_APPDEST=apps, TRIM_TEMP_LOGFILE=tlog)
+called = log.read_text()
+check('无 TP_BIND_IP 也能正常重建', r.returncode == 0, r.stderr[:300])
+check('compose 环境里 TP_BIND_IP 未设置（由 compose 回落 0.0.0.0）',
+      'compose-env TP_BIND_IP=<unset>' in called, called[:400])
+cc_txt = (ROOT / 'packaging' / 'fnos' / 'template' / 'app' / 'docker' / 'docker-compose.yaml').read_text(encoding='utf-8')
+check('compose 对 TP_BIND_IP 的回落值是 0.0.0.0（仅 IPv4）',
+      '${TP_BIND_IP:-0.0.0.0}' in cc_txt)
 
 print('\n=== H. install_callback：端口占位符回写 ===')
 tmp2 = Path(tempfile.mkdtemp(prefix='fnos-p0b-'))
