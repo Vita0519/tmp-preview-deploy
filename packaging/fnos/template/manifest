@@ -12,4 +12,4 @@ desktop_uidir         = ui
 desktop_applaunchname = top.allfather.preview.App
 service_port          = 519
 checkport             = false
-changelog             = 默认关闭公网 IPv6 监听（只绑定 IPv4 0.0.0.0）；需要时可在安装向导 / 运行设置里主动开启 IPv6 并提示风险；修复带尾斜杠的预览外壳地址 /v/<slug>/ 302 到 /v/<slug>（不再掉进控制台）；登录页显示当前系统版本号；飞牛应用包复用 Docker 内置 bridge，不再新建自定义网络
+changelog             = 新增「成员默认分组」：成员上传项目或登记外链时自动归入「默认分组」，已有未归类项目（含已到期）一并收编，分组计数与项目列表口径一致；删除最后一个根分组且仍有项目时同事务补回默认分组；修复已到期项目未归入默认分组导致分组内数量偏少的问题
