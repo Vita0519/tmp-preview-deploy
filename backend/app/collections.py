@@ -225,7 +225,9 @@ def adopt_unassigned(conn, owner_id) -> int | None:
     触发条件（全部满足才动手，平凡情况一行 SELECT 就返回）：
       * owner_id 有效；
       * 名下没有任何根分组（parent_id IS NULL）；
-      * 名下还有 active 且未归类（collection_id IS NULL）的项目。
+      * 名下还有未删除且未归类（collection_id IS NULL）的项目。
+    项目归属是独立于状态的：已到期（status='expired'）的项目也要跟着进分组，
+    否则切「全部状态」时组里只剩在线那几个（只排除软删 deleted）。
     成员没有项目就不建分组；已经有根分组的人不动（哪怕还留着未归类项目）。
     只在调用方的事务里执行，调用方负责 commit。
     """
@@ -236,7 +238,7 @@ def adopt_unassigned(conn, owner_id) -> int | None:
     ).fetchone():
         return None
     loose = conn.execute(
-        "SELECT COUNT(*) AS n FROM projects WHERE owner_id=? AND status='active' AND collection_id IS NULL",
+        "SELECT COUNT(*) AS n FROM projects WHERE owner_id=? AND status<>'deleted' AND collection_id IS NULL",
         (owner_id,),
     ).fetchone()
     if not loose or not loose["n"]:
@@ -249,7 +251,7 @@ def adopt_unassigned(conn, owner_id) -> int | None:
     )
     cid = int(cur.lastrowid)
     conn.execute(
-        "UPDATE projects SET collection_id=? WHERE owner_id=? AND status='active' AND collection_id IS NULL",
+        "UPDATE projects SET collection_id=? WHERE owner_id=? AND status<>'deleted' AND collection_id IS NULL",
         (cid, owner_id),
     )
     return cid
