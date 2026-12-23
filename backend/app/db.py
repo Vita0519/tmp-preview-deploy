@@ -189,6 +189,38 @@ def init_db() -> None:
         _repair_groups(conn)
         _migrate_tag_bar(conn)
         _migrate_download_scope(conn)
+        _migrate_member_default_group(conn)
+
+
+def _migrate_member_default_group(conn) -> None:
+    """一次性给存量成员补「默认分组」。
+
+    成员有项目、但名下一个根分组都没有时，侧栏按 owner 聚合的分组里根本没有他，
+    已上传的项目只能堆在「未归类」。新版本上传 / 登记外链时由 adopt_unassigned 按需建，
+    这里给升级前就已有未归类 active 项目的成员补一次（口径与运行时完全一致：
+    已有根分组的人不动，没有项目的人不建空组）。
+    跑完写 settings.member_default_group_v1，之后用户删掉不会每次重启又冒出来。
+    """
+    key = "member_default_group_v1"
+    row = conn.execute("SELECT value FROM settings WHERE key=?", (key,)).fetchone()
+    if row and row["value"] == "1":
+        return
+    from . import collections as colls
+
+    owners = conn.execute(
+        "SELECT DISTINCT p.owner_id FROM projects p "
+        "WHERE p.owner_id IS NOT NULL AND p.status='active' AND p.collection_id IS NULL "
+        "AND NOT EXISTS (SELECT 1 FROM collections c "
+        "WHERE c.owner_id=p.owner_id AND c.parent_id IS NULL)"
+    ).fetchall()
+    made = 0
+    for r in owners:
+        if colls.adopt_unassigned(conn, r["owner_id"]):
+            made += 1
+    if made:
+        print(f"[migrate] 为 {made} 个有未归类项目的成员补了「默认分组」", flush=True)
+    conn.execute("INSERT OR IGNORE INTO settings(key, value) VALUES(?, '1')", (key,))
+    conn.execute("UPDATE settings SET value='1' WHERE key=?", (key,))
 
 
 def _migrate_download_scope(conn) -> None:

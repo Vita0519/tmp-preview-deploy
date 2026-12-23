@@ -14,6 +14,7 @@ from fastapi import HTTPException
 
 MAX_DEPTH = 2          # 目前只做两层
 MAX_NAME = 20          # 分组名长度上限（字符数，不按宽度算，中文 20 个字够长了）
+DEFAULT_NAME = "默认分组"  # 成员有项目但一个根分组都没有时自动建的这个（成员名下二级分组）
 
 
 def now_ms() -> int:
@@ -216,6 +217,71 @@ def tree(conn, user: dict) -> dict:
         "visibility": visibility_counts(conn, user),
         "max_depth": MAX_DEPTH,
     }
+
+
+def adopt_unassigned(conn, owner_id) -> int | None:
+    """「有项目但一个根分组都没有」的主人：建一个「默认分组」并把未归类项目收进去。
+
+    触发条件（全部满足才动手，平凡情况一行 SELECT 就返回）：
+      * owner_id 有效；
+      * 名下没有任何根分组（parent_id IS NULL）；
+      * 名下还有 active 且未归类（collection_id IS NULL）的项目。
+    成员没有项目就不建分组；已经有根分组的人不动（哪怕还留着未归类项目）。
+    只在调用方的事务里执行，调用方负责 commit。
+    """
+    if not owner_id:
+        return None
+    if conn.execute(
+        "SELECT 1 FROM collections WHERE owner_id=? AND parent_id IS NULL LIMIT 1", (owner_id,)
+    ).fetchone():
+        return None
+    loose = conn.execute(
+        "SELECT COUNT(*) AS n FROM projects WHERE owner_id=? AND status='active' AND collection_id IS NULL",
+        (owner_id,),
+    ).fetchone()
+    if not loose or not loose["n"]:
+        return None
+    t = now_ms()
+    cur = conn.execute(
+        "INSERT INTO collections(name, parent_id, owner_id, icon, sort, created_at, updated_at) "
+        "VALUES(?,NULL,?,?,?,?,?)",
+        (DEFAULT_NAME, owner_id, "", 0, t, t),
+    )
+    cid = int(cur.lastrowid)
+    conn.execute(
+        "UPDATE projects SET collection_id=? WHERE owner_id=? AND status='active' AND collection_id IS NULL",
+        (cid, owner_id),
+    )
+    return cid
+
+
+def default_root(conn, owner_id) -> int | None:
+    """主人名下名为「默认分组」的根分组 id；没有就返回 None。"""
+    if not owner_id:
+        return None
+    row = conn.execute(
+        "SELECT id FROM collections WHERE owner_id=? AND parent_id IS NULL "
+        "AND lower(trim(name))=lower(?) LIMIT 1",
+        (owner_id, DEFAULT_NAME),
+    ).fetchone()
+    return int(row["id"]) if row else None
+
+
+def ensure_default(conn, owner_id) -> int | None:
+    """上传 / 登记外链没指定分组时，项目要不要落进「默认分组」。
+
+    * 已有「默认分组」→ 返回它（否则后续不选分组的项目全掉进「未归类」，
+      「默认分组」只剩第一批，名不副实）；
+    * 一个根分组都没有 → 建「默认分组」并收编未归类项目（adopt_unassigned）；
+    * 已有别的根分组 → 返回 None，项目仍留在未归类（不乱改已整理好的结构）。
+    调用方负责把项目 collection_id 写进去（仅当它当前为空）。
+    """
+    if not owner_id:
+        return None
+    did = default_root(conn, owner_id)
+    if did:
+        return did
+    return adopt_unassigned(conn, owner_id)
 
 
 def create(conn, owner_id: int, name: str, parent_id=None, icon: str = "") -> int:

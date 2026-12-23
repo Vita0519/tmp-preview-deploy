@@ -176,7 +176,7 @@ def make_old_backup(src_zip: Path, dest: Path, drop_kind: bool = False) -> tuple
         conn.execute("DROP TABLE users")
         conn.execute("ALTER TABLE users_old RENAME TO users")
         # 老库没有这些迁移开关位，迁移应该重跑一遍
-        conn.execute("DELETE FROM settings WHERE key IN ('owner_backfill_v1','tags_spec_v1')")
+        conn.execute("DELETE FROM settings WHERE key IN ('owner_backfill_v1','tags_spec_v1','member_default_group_v1')")
     conn.commit()
     conn.close()
     with zipfile.ZipFile(dest, "w", zipfile.ZIP_DEFLATED) as z:
@@ -261,8 +261,15 @@ def main() -> None:
     c1 = admin.get("/api/collections")
     check("恢复后立刻能读收藏夹树（迁移当场跑了）", c1.status_code == 200, c1.status_code)
     tree = c1.json()
-    check("老库里没有收藏夹 → items 为空", tree.get("items") == [], tree.get("items"))
-    check("老项目全部算「未归类」", tree.get("unassigned") == orig_active, tree.get("unassigned"))
+    # 3.7.6 起「有项目就有分组」：老库没有分组表，迁移会给每个手里有活项目的主人
+    # 补一个「默认分组」并收编旧项目（老行为是全部散在「未归类」）。
+    items = tree.get("items") or []
+    check("老库恢复后自动补出默认分组",
+          bool(items) and all(n["name"] == "默认分组" for n in items),
+          [n["name"] for n in items][:5])
+    check("老项目全部归进默认分组（未归类清零）",
+          tree.get("unassigned") == 0 and sum(n["total"] for n in items) == orig_active,
+          (tree.get("unassigned"), sum(n["total"] for n in items), orig_active))
 
     c2 = admin.get("/api/projects?limit=1&status=all")
     check("恢复后立刻能读项目列表", c2.status_code == 200, c2.status_code)
