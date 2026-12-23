@@ -723,11 +723,20 @@ async def upload_project(request: Request, user: dict = Depends(current_user)):
                         raise
                     pid = hit["id"]
                     _overwrite(conn, pid)
-            # 分组单独写：没传就不动，传 "none" 就挪出去
+            # 分组单独写：没传就不动，传 "none" 就挪出去；
+            # 没指定分组时走 ensure_default：已有「默认分组」就归进去，
+            # 一个根分组都没有就建默认分组收编未归类项目；已有别的根分组则保持未归类
             if collection_id:
                 conn.execute("UPDATE projects SET collection_id=? WHERE id=?", (collection_id, pid))
             elif collection_in in ("none", "0", "unassigned"):
                 conn.execute("UPDATE projects SET collection_id=NULL WHERE id=?", (pid,))
+            else:
+                did = colls.ensure_default(conn, owner_id)
+                if did:
+                    conn.execute(
+                        "UPDATE projects SET collection_id=? WHERE id=? AND collection_id IS NULL",
+                        (did, pid),
+                    )
             set_tags(conn, pid, tags)
             # 数据库写成了才把暂存换成现网（旧版先留名）；事务 COMMIT 成功后再 finalize 删旧版。
             # 这里或 COMMIT 抛错 → 库回滚 + staged.rollback() 把旧版换回来。
@@ -797,6 +806,14 @@ async def create_link(request: Request, user: dict = Depends(current_user)):
         )
         pid = cur.lastrowid
         set_tags(conn, pid, tags_in)
+        # 没指定分组（不是显式 none）：有默认分组 / 没有根分组时归进「默认分组」
+        if collection_in in (None, "", 0, "0"):
+            did = colls.ensure_default(conn, user["id"])
+            if did:
+                conn.execute(
+                    "UPDATE projects SET collection_id=? WHERE id=? AND collection_id IS NULL",
+                    (did, pid),
+                )
     log_event("link", user["id"], pid, slug)
     with db() as conn:
         row = conn.execute(PROJECT_SELECT + " WHERE p.id=?", (pid,)).fetchone()

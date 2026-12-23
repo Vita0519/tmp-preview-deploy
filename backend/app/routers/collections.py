@@ -51,7 +51,8 @@ def delete_collection(
 ):
     """删分组。默认把里面的项目退回「未归类」，`with_projects=1` 才连项目一起删。"""
     with db() as conn:
-        colls.get(conn, cid, user)  # 权限与存在性
+        crow = colls.get(conn, cid, user)  # 权限与存在性
+        owner_id = crow["owner_id"]
         ids = colls.subtree_ids(conn, cid)
         rows = colls.project_rows(conn, ids)
 
@@ -66,6 +67,9 @@ def delete_collection(
 
     with tx() as conn:
         result = colls.delete(conn, cid, user, with_projects=bool(with_projects))
+        # 删掉最后一个根分组后，主人还有未归类项目 → 补回「默认分组」收编，
+        # 免得成员因为一个分组都没有而从侧栏消失（有项目就有分组）
+        colls.adopt_unassigned(conn, owner_id)
     log_event(
         "collection",
         user["id"],

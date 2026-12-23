@@ -25,8 +25,8 @@
 |---|---|---|---|
 | GET | `/api/projects` | ✍ | 列表。参数：`q`、`agent`、`tag`(可重复)、`kind`、`status`(online/expired/permanent/all)、`visibility`、`collection`(分组 id / `none`)、`expiring_hours`、`sort`、`order`、`limit`、`offset`。返回 `items`、`total`、`stats`、`facets`、`server_now` |
 | GET | `/api/projects/{slug}` | ✍ | 详情：含 `files[]`、`daily_views[]`、`events[]` |
-| POST | `/api/projects` | ✍ | 上传（multipart）：`slug,title,description,tags,hours,forever,expire_action,allow_download,visibility,collection,files[],zip,owner(管理员)`。`hours` 省略时按可见性取默认时长；`allow_download` **默认为关**（静态站默认只预览，传 `1` 才开放）；zip 包项目上传时自动置为开放；外链项目恒为关；`collection` 是分组 id 或 `none`。**超出 `MAX_UPLOAD_MB` → 413**：请求体在接收阶段就被流式封顶，写盘逐块累计；失败只清暂存，已有项目的文件与记录原样保留（覆盖更新失败不丢旧版） |
-| POST | `/api/projects/link` | ✍ | 登记外链：`{link_url,title,slug,description,tags,hours,forever,visibility,collection_id}` |
+| POST | `/api/projects` | ✍ | 上传（multipart）：`slug,title,description,tags,hours,forever,expire_action,allow_download,visibility,collection,files[],zip,owner(管理员)`。`hours` 省略时按可见性取默认时长；`allow_download` **默认为关**（静态站默认只预览，传 `1` 才开放）；zip 包项目上传时自动置为开放；外链项目恒为关；`collection` 是分组 id 或 `none`（显式移出/不归类）；**不传或留空**时走「默认分组」规则（见分组章节）。**超出 `MAX_UPLOAD_MB` → 413**：请求体在接收阶段就被流式封顶，写盘逐块累计；失败只清暂存，已有项目的文件与记录原样保留（覆盖更新失败不丢旧版） |
+| POST | `/api/projects/link` | ✍ | 登记外链：`{link_url,title,slug,description,tags,hours,forever,visibility,collection_id}`；不传 `collection/collection_id` 同样走「默认分组」规则，显式 `none` / `0` 保持未归类 |
 | PATCH | `/api/projects/{slug}` | ✍ | 改属性：`title,description,tags[],visibility,allow_download,expire_action,hours,permanent,expires_at,slug(改名),revive,collection_id`（`null` / `"none"` = 移出分组）。`allow_download` 只对静态站生效，外链传了也忽略 |
 | DELETE | `/api/projects/{slug}` | ✍ | 删除项目与文件 |
 | POST | `/api/projects/bulk` | ✍ | `{slugs[], action}`，action ∈ `delete, expire, permanent, extend, allow_download, deny_download, visibility, tag_add, collection, recommend, unrecommend`（`collection` 带 `collection_id`，`null` = 移出；`recommend`/`unrecommend` 仅 admin，否则 403） |
@@ -76,7 +76,7 @@
 | GET | `/api/collections` | ✍ | 树：`{items:[{id,name,parent_id,owner_id,owner,owner_display,icon,sort,count,count_own,count_foreign,total,total_foreign,children}], owners, unassigned, total, visibility:{portal,link,private}, max_depth}` |
 | POST | `/api/collections` | ✍ | 新建：`{name, parent_id?, icon?}`。同名（同层）→ 409；挂到子分组下（第三层）→ 422 |
 | PATCH | `/api/collections/{id}` | ✍ | 改名 / 换图标 / 调顺序 / 移动：`{name?,icon?,sort?,parent_id?}` |
-| DELETE | `/api/collections/{id}` | ✍ | 删分组。默认**只删壳**，里面的项目退回「未归类」；`?with_projects=1` 才连项目与文件一起删 |
+| DELETE | `/api/collections/{id}` | ✍ | 删分组。默认**只删壳**，里面的项目退回「未归类」；`?with_projects=1` 才连项目与文件一起删。若删的是主人最后一个根分组、且主人名下仍有 active 项目，同事务自动补回「默认分组」并收编未归类项目（保证「有项目就有分组」） |
 
 返回字段里 `count` 是直属项目数，`total` 是含子分组的合计；`total`（顶层）已经包含「未归类」，
 所以侧栏的「全部项目」跟项目列表的 `total` 永远对得上。非管理员只统计**自己名下**的项目。
@@ -109,6 +109,19 @@
 ```
 
 `removed` 是删掉的分组个数（含子分组），两个数字只会有一个非零。
+
+### 成员默认分组（`默认分组`）
+
+- **建成员不预建空分组**：没有项目的成员不会出现在 `owners` / 侧栏按成员分段里；
+- **有项目就有分组**：成员上传项目 / 登记外链时，若没指定分组（`collection` 不传或留空）：
+  1. 名下已有名为「默认分组」的根分组 → 新项目归进去；
+  2. 名下没有任何根分组 → 自动建「默认分组」（根分组）并把名下所有 active 未归类项目收编进去；
+  3. 名下已有别的根分组 → 不动，项目仍留在「未归类」（不替整理好分组的人乱挪）。
+  显式 `collection=none`（或 `"0"` / `"unassigned"`）永远表示不归类，不触发默认分组；
+- **删最后一个根分组**后只要主人还有 active 项目，删除事务里会自动补一个新的「默认分组」收编；
+- **存量回填**：升级启动（或恢复老备份）时 `init_db()` 按上面同一口径给已有未归类项目的成员补一次「默认分组」，
+  完成后写 `settings.member_default_group_v1=1`；之后用户删掉默认分组，重启/恢复不会再自动长出来。
+  老备份恢复到新版本会看到原本散落的项目被收进各成员的「默认分组」；新备份恢复回旧版本则只是普通分组记录，旧代码忽略未知 setting 键，无破坏。
 
 **筛选**：`GET /api/projects?collection=12` 取 12 及其子分组的项目；`collection=none` 只取未归类的；
 非数字且不是 `none` → `400`（以前会静默当成「全部」，看着像筛了其实没筛）。
