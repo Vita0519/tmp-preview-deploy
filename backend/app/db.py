@@ -190,6 +190,7 @@ def init_db() -> None:
         _migrate_tag_bar(conn)
         _migrate_download_scope(conn)
         _migrate_member_default_group(conn)
+        _migrate_member_default_group_v2(conn)
 
 
 def _migrate_member_default_group(conn) -> None:
@@ -197,8 +198,8 @@ def _migrate_member_default_group(conn) -> None:
 
     成员有项目、但名下一个根分组都没有时，侧栏按 owner 聚合的分组里根本没有他，
     已上传的项目只能堆在「未归类」。新版本上传 / 登记外链时由 adopt_unassigned 按需建，
-    这里给升级前就已有未归类 active 项目的成员补一次（口径与运行时完全一致：
-    已有根分组的人不动，没有项目的人不建空组）。
+    这里给升级前就已有未归类项目的成员（含已到期，只排除软删）补一次，
+    口径与运行时完全一致：已有根分组的人不动，没有项目的人不建空组。
     跑完写 settings.member_default_group_v1，之后用户删掉不会每次重启又冒出来。
     """
     key = "member_default_group_v1"
@@ -209,7 +210,7 @@ def _migrate_member_default_group(conn) -> None:
 
     owners = conn.execute(
         "SELECT DISTINCT p.owner_id FROM projects p "
-        "WHERE p.owner_id IS NOT NULL AND p.status='active' AND p.collection_id IS NULL "
+        "WHERE p.owner_id IS NOT NULL AND p.status<>'deleted' AND p.collection_id IS NULL "
         "AND NOT EXISTS (SELECT 1 FROM collections c "
         "WHERE c.owner_id=p.owner_id AND c.parent_id IS NULL)"
     ).fetchall()
@@ -219,6 +220,44 @@ def _migrate_member_default_group(conn) -> None:
             made += 1
     if made:
         print(f"[migrate] 为 {made} 个有未归类项目的成员补了「默认分组」", flush=True)
+    conn.execute("INSERT OR IGNORE INTO settings(key, value) VALUES(?, '1')", (key,))
+    conn.execute("UPDATE settings SET value='1' WHERE key=?", (key,))
+
+
+def _migrate_member_default_group_v2(conn) -> None:
+    """补收 v3.7.7 默认分组回填漏掉的已到期项目。
+
+    v1 回填当时只收编 status='active'，已到期（status='expired'）的项目留在「未归类」：
+    成员分组里只有在线的那几个，切「全部状态」也看不到剩下的——因为根本没归组。
+    这里只做精准修补：
+      * 没有根分组、但有未删除未归类项目的成员 → 走新版 adopt_unassigned（含已到期）；
+      * 已有「默认分组」的主人 → 把仍挂在「未归类」的 expired 项目收进去；
+        不动 active 的未归类（可能是用户显式 --no-collection 移出来的）。
+    """
+    key = "member_default_group_v2"
+    row = conn.execute("SELECT value FROM settings WHERE key=?", (key,)).fetchone()
+    if row and row["value"] == "1":
+        return
+    from . import collections as colls
+
+    owners = conn.execute(
+        "SELECT DISTINCT owner_id FROM projects WHERE owner_id IS NOT NULL "
+        "AND status<>'deleted' AND collection_id IS NULL"
+    ).fetchall()
+    made = moved = 0
+    for r in owners:
+        oid = r["owner_id"]
+        did = colls.default_root(conn, oid)
+        if did:
+            moved += conn.execute(
+                "UPDATE projects SET collection_id=? WHERE owner_id=? AND status='expired' "
+                "AND collection_id IS NULL",
+                (did, oid),
+            ).rowcount
+        elif colls.adopt_unassigned(conn, oid):
+            made += 1
+    if made or moved:
+        print(f"[migrate] 默认分组补收：{made} 个成员新建分组，{moved} 个已到期项目归组", flush=True)
     conn.execute("INSERT OR IGNORE INTO settings(key, value) VALUES(?, '1')", (key,))
     conn.execute("UPDATE settings SET value='1' WHERE key=?", (key,))
 

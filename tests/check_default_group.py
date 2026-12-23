@@ -4,10 +4,11 @@
 
 规则（2026-12 定）：
   * 建成员不预建空分组：没项目就不出现在侧栏「按 owner 分段」里；
-  * 有上传项目 / 登记外链且没指定分组、名下又没有任何根分组 → 自动建「默认分组」收编未归类项目；
+  * 有上传项目 / 登记外链且没指定分组、名下又没有任何根分组 → 自动建「默认分组」收编未归类项目
+    （含已到期项目，只排除软删 deleted；分组归属独立于状态）；
   * 已有根分组的成员不动（未归类项目保持未归类）；
   * 删掉最后一个根分组后如果还有项目 → 同事务补回「默认分组」，保证「有项目就有分组」；
-  * 存量库升级由 init_db 一次性回填（settings.member_default_group_v1 开关，删掉后重启不复活）。
+  * 存量库升级由 init_db 一次性回填（settings.member_default_group_v1 / _v2 开关；删掉后重启不复活）。
 
 用法: python tests/check_default_group.py [--url http://127.0.0.1:8000]
       [--user admin] [--password ...]
@@ -121,10 +122,10 @@ def migration_suite() -> None:
         a1 = conn.execute("SELECT collection_id FROM projects WHERE slug='a1'").fetchone()[0]
         a2 = conn.execute("SELECT collection_id FROM projects WHERE slug='a2'").fetchone()[0]
         a3 = conn.execute("SELECT collection_id FROM projects WHERE slug='a3'").fetchone()[0]
-        check("alice 的 active 未归类项目收进默认分组",
-              default is not None and a1 == default["id"] and a2 == default["id"],
-              (a1, a2, default["id"] if default else None))
-        check("失效项目不参与归组", a3 is None, a3)
+        check("alice 的未归类项目（含已到期）全收进默认分组",
+              default is not None and a1 == default["id"] and a2 == default["id"]
+              and a3 == default["id"],
+              (a1, a2, a3, default["id"] if default else None))
         check("没项目的成员（admin / bob）不建空组",
               not [r for r in rows if r["owner_id"] in (1, 3)],
               [dict(r) for r in rows])
@@ -147,6 +148,84 @@ def migration_suite() -> None:
         check("开关置位后重启不再回填", left == 0 and "默认分组" not in out2, (left, out2.strip()))
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
+
+    print("[1.5] v3.7.7 补丁：已到期项目从「未归类」补收进分组")
+    tmp2 = Path(tempfile.mkdtemp(prefix="pv-dg2-"))
+    try:
+        db_file = tmp2 / "db.sqlite3"
+        conn = sqlite3.connect(str(db_file), isolation_level=None)
+        conn.executescript(appdb.SCHEMA)
+        now = 1700000000000
+        for uid, name in ((1, "admin"), (2, "alice"), (3, "bob"), (4, "carol"), (5, "dave")):
+            conn.execute(
+                "INSERT INTO users(id, username, display_name, role, password_hash, created_at) "
+                "VALUES(?,?,?,'publisher','x',?)",
+                (uid, name, name, now),
+            )
+        # 模拟 v1 跑过的库：开关已置 1；alice 的默认分组只有 active 项目，到期项目还挂在未归类
+        conn.execute(
+            "INSERT INTO collections(id, name, parent_id, owner_id, created_at, updated_at) "
+            "VALUES(20, '默认分组', NULL, 2, ?, ?)",
+            (now, now),
+        )
+        conn.execute(
+            "INSERT INTO collections(id, name, parent_id, owner_id, created_at, updated_at) "
+            "VALUES(21, '作品', NULL, 4, ?, ?)",
+            (now, now),
+        )
+        conn.execute("INSERT INTO settings(key, value) VALUES('member_default_group_v1','1')")
+        projs = [
+            ("a1", 2, 20, "active"),
+            ("a2", 2, None, "expired"),   # v1 漏掉的到期项目 → 补收进 20
+            ("a3", 2, None, "active"),    # 显式移出的在线项目 → 不动
+            ("b1", 3, None, "expired"),   # 只有到期项目、没有根分组 → 新建默认分组收编
+            ("c1", 4, None, "active"),    # 已有别的根分组 → 不动
+            ("c2", 4, None, "expired"),   # 同上
+        ]
+        for slug, uid, cid, st in projs:
+            conn.execute(
+                "INSERT INTO projects(slug, title, owner_id, collection_id, status, created_at, updated_at) "
+                "VALUES(?,?,?,?,?,?,?)",
+                (slug, slug, uid, cid, st, now, now),
+            )
+        conn.close()
+
+        out = run_init(tmp2)
+        check("启动日志报告新建 1 组、补收 1 个项目", "新建分组" in out and "1 个已到期项目归组" in out,
+              out.strip())
+        conn = sqlite3.connect(str(db_file))
+        conn.row_factory = sqlite3.Row
+        got = {r["slug"]: r["collection_id"] for r in conn.execute(
+            "SELECT slug, collection_id FROM projects").fetchall()}
+        check("已有默认分组：到期项目补收进去", got["a2"] == 20, got)
+        check("已有默认分组：显式未归类的在线项目不动", got["a3"] is None, got)
+        bob_roots = conn.execute(
+            "SELECT id, name FROM collections WHERE owner_id=3 AND parent_id IS NULL"
+        ).fetchall()
+        check("只有到期项目的成员补建默认分组并收编",
+              len(bob_roots) == 1 and bob_roots[0]["name"] == "默认分组"
+              and got["b1"] == bob_roots[0]["id"],
+              ([dict(r) for r in bob_roots], got.get("b1")))
+        check("已有别的根分组的成员不动",
+              conn.execute("SELECT COUNT(*) FROM collections WHERE owner_id=4").fetchone()[0] == 1
+              and got["c1"] is None and got["c2"] is None,
+              got)
+        check("没项目的成员不建空组",
+              conn.execute("SELECT COUNT(*) FROM collections WHERE owner_id=5").fetchone()[0] == 0)
+        v2 = conn.execute("SELECT value FROM settings WHERE key='member_default_group_v2'").fetchone()
+        check("v2 开关已置 1", v2 is not None and v2[0] == "1", v2[0] if v2 else None)
+
+        # 幂等：人工把 a2 再移出，重启不再补
+        conn.execute("UPDATE projects SET collection_id=NULL WHERE slug='a2'")
+        conn.commit()
+        conn.close()
+        out2 = run_init(tmp2)
+        conn = sqlite3.connect(str(db_file))
+        a2 = conn.execute("SELECT collection_id FROM projects WHERE slug='a2'").fetchone()[0]
+        conn.close()
+        check("v2 只跑一次：再移出不复活", a2 is None and "补收" not in out2, (a2, out2.strip()))
+    finally:
+        shutil.rmtree(tmp2, ignore_errors=True)
 
 
 def api_suite(base: str, user: str, password: str) -> None:
